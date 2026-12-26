@@ -43,7 +43,7 @@ func (h *WeComAdminHandler) GetSettings(c *gin.Context) {
 	}
 	var workspaces []gin.H
 	if h.tenantRepo != nil {
-		if list, tErr := h.tenantRepo.ListAllTenants(ctx); tErr == nil {
+		if list, tErr := h.tenantRepo.ListTenants(ctx); tErr == nil {
 			for _, t := range list {
 				if t != nil && (t.Status == "" || t.Status == "active") {
 					workspaces = append(workspaces, gin.H{

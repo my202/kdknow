@@ -52,8 +52,8 @@ func (s *resourceAccessService) currentCorpID(ctx context.Context) string {
 			return strings.TrimSpace(st.CorpID)
 		}
 	}
-	if s.cfg != nil && s.cfg.Auth != nil && s.cfg.Auth.WeCom != nil {
-		return strings.TrimSpace(s.cfg.Auth.WeCom.CorpID)
+	if s.cfg != nil && s.cfg.WeComAuth != nil {
+		return strings.TrimSpace(s.cfg.WeComAuth.CorpID)
 	}
 	return ""
 }
@@ -140,7 +140,10 @@ func (s *resourceAccessService) resolveCallerPrincipals(
 	}
 	principals[scopePrincipalKey{targetType: types.ResourceScopeTargetWeComUser, targetID: wecomUID}] = true
 
-	corpID := strings.TrimSpace(u.WeComCorpID)
+	var corpID string
+	if u.WeComCorpID != nil {
+		corpID = strings.TrimSpace(*u.WeComCorpID)
+	}
 	if corpID == "" {
 		corpID = s.currentCorpID(ctx)
 	}
@@ -275,9 +278,9 @@ func (s *resourceAccessService) GetScopeView(
 			if corpID != "" && s.wecomRepo != nil {
 				if m, mErr := s.wecomRepo.GetMember(ctx, corpID, t.TargetID); mErr == nil && m != nil {
 					tv.TargetName = m.Name
-					tv.Extra = m.Position
+					tv.Extra = m.Alias
 					if tv.Extra == "" {
-						tv.Extra = m.Alias
+						tv.Extra = m.Email
 					}
 				}
 			}
@@ -426,8 +429,8 @@ func (s *resourceAccessService) CanWeComSenderAccessAgent(
 				return true, nil
 			}
 			principals[scopePrincipalKey{targetType: types.ResourceScopeTargetLocalUser, targetID: boundUser.ID}] = true
-			if strings.TrimSpace(boundUser.WeComCorpID) != "" {
-				corpID = strings.TrimSpace(boundUser.WeComCorpID)
+			if boundUser.WeComCorpID != nil && strings.TrimSpace(*boundUser.WeComCorpID) != "" {
+				corpID = strings.TrimSpace(*boundUser.WeComCorpID)
 			}
 		}
 	}

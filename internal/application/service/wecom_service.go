@@ -644,7 +644,7 @@ func (s *wecomService) resolveTargetTenantID(ctx context.Context, st *types.WeCo
 		}
 	}
 	if s.tenantRepo != nil {
-		if tenants, err := s.tenantRepo.ListAllTenants(ctx); err == nil {
+		if tenants, err := s.tenantRepo.ListTenants(ctx); err == nil {
 			for _, t := range tenants {
 				if t != nil && (t.Status == "" || t.Status == "active") {
 					return t.ID

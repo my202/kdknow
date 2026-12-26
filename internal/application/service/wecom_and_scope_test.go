@@ -199,8 +199,8 @@ func (t *fakeScopeTokenRepo) RevokeTokensByUserID(_ context.Context, userID stri
 	return nil
 }
 
-func strPtr(s string) *string { return &s }
-func boolPtr(b bool) *bool    { return &b }
+func wecomStrPtr(s string) *string { return &s }
+func wecomBoolPtr(b bool) *bool    { return &b }
 
 func TestWeComMultiDepartmentUnionAndNewHireDynamicActivation(t *testing.T) {
 	ctx := context.Background()
@@ -227,21 +227,20 @@ func TestWeComMultiDepartmentUnionAndNewHireDynamicActivation(t *testing.T) {
 		Name:          "张三",
 		DepartmentIDs: []int64{10, 20},
 		Status:        1,
-		Enable:        1,
 	})
 
 	uZhangsan := &types.User{
 		ID:          "u-zhangsan",
 		Username:    "zhangsan",
-		WeComUserID: strPtr("zhangsan"),
-		WeComCorpID: corpID,
+		WeComUserID: wecomStrPtr("zhangsan"),
+		WeComCorpID: wecomStrPtr(corpID),
 		IsActive:    true,
 	}
 	uNewHire := &types.User{
 		ID:          "u-newhire",
 		Username:    "newhire",
-		WeComUserID: strPtr("lisi"),
-		WeComCorpID: corpID,
+		WeComUserID: wecomStrPtr("lisi"),
+		WeComCorpID: wecomStrPtr(corpID),
 		IsActive:    true,
 	}
 	uRepo := &fakeScopeUserRepo{
@@ -254,14 +253,12 @@ func TestWeComMultiDepartmentUnionAndNewHireDynamicActivation(t *testing.T) {
 	wRepo.boundUsers = []*types.User{uZhangsan, uNewHire}
 
 	cfg := &config.Config{
-		Auth: &config.AuthConfig{
-			WeCom: &config.WeComAuthConfig{
-				Enabled:             true,
-				PasswordLoginEnable: true,
-				CorpID:              corpID,
-				AgentID:             "1000002",
-				CorpSecret:          "secret-xyz",
-			},
+		WeComAuth: &config.WeComAuthConfig{
+			Enable:               true,
+			PasswordLoginEnabled: wecomBoolPtr(true),
+			CorpID:               corpID,
+			AgentID:              "1000002",
+			CorpSecret:           "secret-xyz",
 		},
 	}
 	wSvc := &wecomService{
@@ -361,7 +358,6 @@ func TestWeComMultiDepartmentUnionAndNewHireDynamicActivation(t *testing.T) {
 		Name:          "李四（今日新入职采购）",
 		DepartmentIDs: []int64{10},
 		Status:        1,
-		Enable:        1,
 	})
 	allowedBuiltinForNewHire, err := scopeSvc.CanAccessAgent(ctx, tenantID, uNewHire.ID, types.TenantRoleViewer,
 		&types.CustomAgent{ID: types.BuiltinSmartReasoningID, IsBuiltin: true})
@@ -389,11 +385,9 @@ func TestWeComPasswordDisableAntiLockoutGuard(t *testing.T) {
 	wRepo := newFakeWeComRepo()
 	wSvc := &wecomService{
 		cfg: &config.Config{
-			Auth: &config.AuthConfig{
-				WeCom: &config.WeComAuthConfig{
-					Enabled:             false,
-					PasswordLoginEnable: true,
-				},
+			WeComAuth: &config.WeComAuthConfig{
+				Enable:               false,
+				PasswordLoginEnabled: wecomBoolPtr(true),
 			},
 		},
 		repo: wRepo,
@@ -401,18 +395,18 @@ func TestWeComPasswordDisableAntiLockoutGuard(t *testing.T) {
 
 	// Attempt 1: disable password login while WeCom is not enabled -> rejected
 	_, err := wSvc.UpdateRuntimeSettings(ctx, "admin-1", &types.WeComAdminSettingsUpdateRequest{
-		Enabled:             boolPtr(false),
-		PasswordLoginEnable: boolPtr(false),
+		Enabled:             wecomBoolPtr(false),
+		PasswordLoginEnable: wecomBoolPtr(false),
 	})
 	require.Error(t, err)
 
 	// Attempt 2: enable WeCom & disable password login, but 0 WeCom SystemAdmin exists -> rejected by anti-lockout
 	_, err = wSvc.UpdateRuntimeSettings(ctx, "admin-1", &types.WeComAdminSettingsUpdateRequest{
-		Enabled:             boolPtr(true),
-		PasswordLoginEnable: boolPtr(false),
-		CorpID:              strPtr("ww123"),
-		AgentID:             strPtr("1000002"),
-		CorpSecret:          strPtr("secret"),
+		Enabled:             wecomBoolPtr(true),
+		PasswordLoginEnable: wecomBoolPtr(false),
+		CorpID:              wecomStrPtr("ww123"),
+		AgentID:             wecomStrPtr("1000002"),
+		CorpSecret:          wecomStrPtr("secret"),
 	})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "防锁死保护")
@@ -420,11 +414,11 @@ func TestWeComPasswordDisableAntiLockoutGuard(t *testing.T) {
 	// Attempt 3: configure a WeCom SystemAdmin role rule -> disabling password login now succeeds!
 	wRepo.sysAdminRoleRules = 1
 	st, err := wSvc.UpdateRuntimeSettings(ctx, "admin-1", &types.WeComAdminSettingsUpdateRequest{
-		Enabled:             boolPtr(true),
-		PasswordLoginEnable: boolPtr(false),
-		CorpID:              strPtr("ww123"),
-		AgentID:             strPtr("1000002"),
-		CorpSecret:          strPtr("secret"),
+		Enabled:             wecomBoolPtr(true),
+		PasswordLoginEnable: wecomBoolPtr(false),
+		CorpID:              wecomStrPtr("ww123"),
+		AgentID:             wecomStrPtr("1000002"),
+		CorpSecret:          wecomStrPtr("secret"),
 	})
 	require.NoError(t, err)
 	require.True(t, st.Enabled)
