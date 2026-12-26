@@ -29,6 +29,7 @@ type tokenCacheEntry struct {
 // Client calls Enterprise WeChat OpenAPIs with automatic access_token caching & refresh.
 type Client struct {
 	httpClient *http.Client
+	skipSSRF   bool
 	mu         sync.Mutex
 	tokens     map[string]tokenCacheEntry
 }
@@ -44,7 +45,19 @@ func NewClient() *Client {
 	}
 }
 
-func normalizeBaseURL(raw string) (string, error) {
+// NewTestClient creates a Client using a custom http.Client (for unit test httptest servers).
+func NewTestClient(hc *http.Client) *Client {
+	if hc == nil {
+		hc = &http.Client{Timeout: 10 * time.Second}
+	}
+	return &Client{
+		httpClient: hc,
+		skipSSRF:   true,
+		tokens:     make(map[string]tokenCacheEntry),
+	}
+}
+
+func (c *Client) normalizeBaseURL(raw string) (string, error) {
 	base := strings.TrimRight(strings.TrimSpace(raw), "/")
 	if base == "" {
 		return DefaultAPIBaseURL, nil
@@ -56,7 +69,7 @@ func normalizeBaseURL(raw string) (string, error) {
 	if u.Scheme != "https" && u.Scheme != "http" {
 		return "", fmt.Errorf("wecom api_base_url must use https or http")
 	}
-	if base != DefaultAPIBaseURL {
+	if !c.skipSSRF && base != DefaultAPIBaseURL {
 		if err := secutils.ValidateURLForSSRF(base); err != nil {
 			return "", fmt.Errorf("wecom api_base_url blocked by SSRF policy: %w", err)
 		}
@@ -70,7 +83,7 @@ func tokenKey(baseURL, corpID, secret string) string {
 
 // GetAccessToken returns a cached or freshly requested WeCom access_token.
 func (c *Client) GetAccessToken(ctx context.Context, apiBaseURL, corpID, secret string, forceRefresh bool) (string, error) {
-	base, err := normalizeBaseURL(apiBaseURL)
+	base, err := c.normalizeBaseURL(apiBaseURL)
 	if err != nil {
 		return "", err
 	}
@@ -127,7 +140,7 @@ func (c *Client) getWithToken(
 	apiBaseURL, corpID, secret, pathAndQuery string,
 	decode func(raw []byte) (int, error),
 ) error {
-	base, err := normalizeBaseURL(apiBaseURL)
+	base, err := c.normalizeBaseURL(apiBaseURL)
 	if err != nil {
 		return err
 	}
@@ -185,21 +198,93 @@ func (c *Client) doGetJSON(ctx context.Context, fullURL string, target interface
 	return json.Unmarshal(raw, target)
 }
 
+func (c *Client) postJSONWithToken(
+	ctx context.Context,
+	apiBaseURL, corpID, secret, pathAndQuery string,
+	payload interface{},
+	decode func(raw []byte) (int, error),
+) error {
+	base, err := c.normalizeBaseURL(apiBaseURL)
+	if err != nil {
+		return err
+	}
+	bodyBytes, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		tok, err := c.GetAccessToken(ctx, base, corpID, secret, attempt > 0)
+		if err != nil {
+			return err
+		}
+		sep := "?"
+		if strings.Contains(pathAndQuery, "?") {
+			sep = "&"
+		}
+		fullURL := base + pathAndQuery + sep + "access_token=" + url.QueryEscape(tok)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, fullURL, strings.NewReader(string(bodyBytes)))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := c.httpClient.Do(req)
+		if err != nil {
+			return err
+		}
+		raw, rErr := io.ReadAll(io.LimitReader(resp.Body, 16*1024*1024))
+		resp.Body.Close()
+		if rErr != nil {
+			return rErr
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return fmt.Errorf("wecom HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		}
+		errCode, decErr := decode(raw)
+		if decErr != nil {
+			return decErr
+		}
+		if isTokenExpiredErrCode(errCode) && attempt == 0 {
+			continue
+		}
+		return nil
+	}
+	return nil
+}
+
+// pickWeComEmail prefers the explicit Contacts "email" field first, falling back to
+// "biz_mail" (WeCom Business Mail) only when "email" is empty.
+func pickWeComEmail(email, bizMail string) string {
+	e := strings.TrimSpace(email)
+	if e != "" && strings.Contains(e, "@") {
+		return e
+	}
+	bm := strings.TrimSpace(bizMail)
+	if bm != "" && strings.Contains(bm, "@") {
+		return bm
+	}
+	if e != "" {
+		return e
+	}
+	return bm
+}
+
 // AuthUserIdentity holds the identity exchanged from cgi-bin/auth/getuserinfo.
 type AuthUserIdentity struct {
-	UserID string
-	OpenID string
+	UserID     string
+	OpenID     string
+	UserTicket string
 }
 
 // GetAuthUserInfo exchanges a temporary OAuth2 / Web QR code for an enterprise member userid.
 func (c *Client) GetAuthUserInfo(ctx context.Context, apiBaseURL, corpID, corpSecret, code string) (*AuthUserIdentity, error) {
 	var resp struct {
-		ErrCode int    `json:"errcode"`
-		ErrMsg  string `json:"errmsg"`
-		UserID  string `json:"userid"`
-		UserId2 string `json:"UserId"`
-		OpenID  string `json:"openid"`
-		OpenId2 string `json:"OpenId"`
+		ErrCode    int    `json:"errcode"`
+		ErrMsg     string `json:"errmsg"`
+		UserID     string `json:"userid"`
+		UserId2    string `json:"UserId"`
+		OpenID     string `json:"openid"`
+		OpenId2    string `json:"OpenId"`
+		UserTicket string `json:"user_ticket"`
 	}
 	path := "/cgi-bin/auth/getuserinfo?code=" + url.QueryEscape(strings.TrimSpace(code))
 	err := c.getWithToken(ctx, apiBaseURL, corpID, corpSecret, path, func(raw []byte) (int, error) {
@@ -225,7 +310,63 @@ func (c *Client) GetAuthUserInfo(ctx context.Context, apiBaseURL, corpID, corpSe
 	if uid == "" {
 		return nil, errors.New("仅允许本企业内部成员登录（非企业成员无访问权限）")
 	}
-	return &AuthUserIdentity{UserID: uid, OpenID: oid}, nil
+	return &AuthUserIdentity{
+		UserID:     uid,
+		OpenID:     oid,
+		UserTicket: strings.TrimSpace(resp.UserTicket),
+	}, nil
+}
+
+// AuthUserSensitiveDetail holds sensitive member profile fields exchanged via user_ticket.
+type AuthUserSensitiveDetail struct {
+	UserID string
+	Email  string
+	Avatar string
+}
+
+// GetAuthUserDetail exchanges an OAuth2 user_ticket via POST /cgi-bin/auth/getuserdetail
+// to retrieve authorized sensitive fields (email, biz_mail, avatar).
+func (c *Client) GetAuthUserDetail(
+	ctx context.Context,
+	apiBaseURL, corpID, corpSecret, userTicket string,
+) (*AuthUserSensitiveDetail, error) {
+	ticket := strings.TrimSpace(userTicket)
+	if ticket == "" {
+		return nil, nil
+	}
+	var resp struct {
+		ErrCode int    `json:"errcode"`
+		ErrMsg  string `json:"errmsg"`
+		UserID  string `json:"userid"`
+		Email   string `json:"email"`
+		BizMail string `json:"biz_mail"`
+		Avatar  string `json:"avatar"`
+	}
+	err := c.postJSONWithToken(
+		ctx,
+		apiBaseURL,
+		corpID,
+		corpSecret,
+		"/cgi-bin/auth/getuserdetail",
+		map[string]string{"user_ticket": ticket},
+		func(raw []byte) (int, error) {
+			if uErr := json.Unmarshal(raw, &resp); uErr != nil {
+				return 0, uErr
+			}
+			return resp.ErrCode, nil
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	if resp.ErrCode != 0 {
+		return nil, fmt.Errorf("wecom auth/getuserdetail failed (errcode=%d): %s", resp.ErrCode, resp.ErrMsg)
+	}
+	return &AuthUserSensitiveDetail{
+		UserID: strings.TrimSpace(resp.UserID),
+		Email:  pickWeComEmail(resp.Email, resp.BizMail),
+		Avatar: strings.TrimSpace(resp.Avatar),
+	}, nil
 }
 
 // GetMemberDetail fetches a single enterprise member's profile and live department IDs via cgi-bin/user/get.
@@ -256,10 +397,7 @@ func (c *Client) GetMemberDetail(ctx context.Context, apiBaseURL, corpID, secret
 	if resp.ErrCode != 0 {
 		return nil, fmt.Errorf("wecom user/get failed for %s (errcode=%d): %s", userID, resp.ErrCode, resp.ErrMsg)
 	}
-	email := strings.TrimSpace(resp.BizMail)
-	if email == "" {
-		email = strings.TrimSpace(resp.Email)
-	}
+	email := pickWeComEmail(resp.Email, resp.BizMail)
 	avatar := strings.TrimSpace(resp.Avatar)
 	if avatar == "" {
 		avatar = strings.TrimSpace(resp.ThumbAvatar)
@@ -554,10 +692,7 @@ func (c *Client) FetchContactsDirectory(
 				if uid == "" {
 					continue
 				}
-				email := strings.TrimSpace(u.BizMail)
-				if email == "" {
-					email = strings.TrimSpace(u.Email)
-				}
+				email := pickWeComEmail(u.Email, u.BizMail)
 				avatar := strings.TrimSpace(u.Avatar)
 				if avatar == "" {
 					avatar = strings.TrimSpace(u.ThumbAvatar)
@@ -643,25 +778,70 @@ func (c *Client) FetchContactsDirectory(
 		}
 	}
 
-	// 3. Also pull standalone visible users from agentInfo.AllowUsers (who might not have their parent dept in visible range)
+	// 3. Also pull standalone visible users from agentInfo.AllowUsers, and backfill email via
+	// cgi-bin/user/get whenever department sync fell back to user/simplelist (which omits email).
+	detailSecret := primarySecret
+	if detailSecret == "" {
+		detailSecret = strings.TrimSpace(corpSecret)
+	}
 	if agentInfo != nil {
-		userSecret := strings.TrimSpace(corpSecret)
-		if userSecret == "" {
-			userSecret = primarySecret
-		}
 		for _, uid := range agentInfo.AllowUsers {
-			if _, exists := memberMap[uid]; exists {
+			if existing, exists := memberMap[uid]; exists && existing.Email != "" {
 				continue
 			}
-			if detail, dErr := c.GetMemberDetail(ctx, apiBaseURL, corpID, userSecret, uid); dErr == nil && detail != nil {
+			if detail, dErr := c.GetMemberDetail(ctx, apiBaseURL, corpID, detailSecret, uid); dErr == nil && detail != nil {
 				mergeMember(detail)
 			}
 		}
 	}
 
+	// If members in memberMap lack Email (e.g. user/simplelist fallback), probe cgi-bin/user/get
+	// up to 500 members; stop early if the secret clearly does not return emails on active members.
+	if detailSecret != "" && len(memberMap) <= 500 {
+		probedNoEmail := 0
+		foundAnyEmail := false
+		for _, m := range memberMap {
+			if strings.TrimSpace(m.Email) != "" {
+				foundAnyEmail = true
+				continue
+			}
+			if !m.IsAllowedToLogin() {
+				continue
+			}
+			if !foundAnyEmail && probedNoEmail >= 5 {
+				break
+			}
+			detail, dErr := c.GetMemberDetail(ctx, apiBaseURL, corpID, detailSecret, m.WeComUserID)
+			if dErr != nil {
+				break
+			}
+			if detail != nil {
+				mergeMember(detail)
+				if strings.TrimSpace(detail.Email) != "" {
+					foundAnyEmail = true
+				} else {
+					probedNoEmail++
+				}
+			}
+		}
+	}
+
 	members := make([]*types.WeComMember, 0, len(memberMap))
+	withEmailCount := 0
 	for _, m := range memberMap {
+		if strings.TrimSpace(m.Email) != "" {
+			withEmailCount++
+		}
 		members = append(members, m)
+	}
+	if len(members) > 0 && withEmailCount == 0 {
+		warnings = append(
+			warnings,
+			fmt.Sprintf(
+				"已拉取 %d 名成员，但企业微信接口均未返回成员邮箱（自建应用默认不返回敏感字段 email；请在企微后台「管理工具 → 通讯录同步」获取并填写「通讯录同步 Secret」，或为应用开启通讯录邮箱读取权限）",
+				len(members),
+			),
+		)
 	}
 	sort.Slice(members, func(i, j int) bool { return members[i].WeComUserID < members[j].WeComUserID })
 

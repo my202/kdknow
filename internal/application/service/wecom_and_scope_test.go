@@ -2,11 +2,16 @@ package service
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/Tencent/WeKnora/internal/config"
+	infrawecom "github.com/Tencent/WeKnora/internal/infrastructure/wecom"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
@@ -161,6 +166,15 @@ type fakeScopeUserRepo struct {
 
 func (u *fakeScopeUserRepo) GetUserByID(_ context.Context, id string) (*types.User, error) {
 	return u.users[id], nil
+}
+
+func (u *fakeScopeUserRepo) GetUserByEmail(_ context.Context, email string) (*types.User, error) {
+	for _, usr := range u.users {
+		if usr != nil && strings.EqualFold(usr.Email, email) {
+			return usr, nil
+		}
+	}
+	return nil, nil
 }
 
 func (u *fakeScopeUserRepo) GetUsersByIDs(_ context.Context, ids []string) (map[string]*types.User, error) {
@@ -424,4 +438,131 @@ func TestWeComPasswordDisableAntiLockoutGuard(t *testing.T) {
 	require.True(t, st.Enabled)
 	require.False(t, st.PasswordLoginEnable)
 	require.False(t, wSvc.IsPasswordLoginEnabled(ctx))
+}
+
+func TestWeComContactsEmailPriorityAndPlaceholderAutoHeal(t *testing.T) {
+	ctx := context.Background()
+	const (
+		corpID         = "ww_test_corp"
+		corpSecret     = "app_secret_redacted"
+		contactsSecret = "contacts_secret_full"
+	)
+
+	// Mock Enterprise WeChat OpenAPI:
+	// - CorpSecret token ("tok_app") returns errcode=0 on user/get WITH email & biz_mail REDACTED ("")
+	// - ContactsSecret token ("tok_contacts") returns errcode=0 on user/get WITH real Contacts email AND biz_mail
+	// - OAuth getuserdetail returns real email when user_ticket is provided
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/cgi-bin/gettoken":
+			sec := r.URL.Query().Get("corpsecret")
+			switch sec {
+			case contactsSecret:
+				_ = json.NewEncoder(w).Encode(map[string]any{"errcode": 0, "access_token": "tok_contacts", "expires_in": 7200})
+			case corpSecret:
+				_ = json.NewEncoder(w).Encode(map[string]any{"errcode": 0, "access_token": "tok_app", "expires_in": 7200})
+			default:
+				_ = json.NewEncoder(w).Encode(map[string]any{"errcode": 40001, "errmsg": "invalid secret"})
+			}
+		case "/cgi-bin/user/get":
+			tok := r.URL.Query().Get("access_token")
+			uid := r.URL.Query().Get("userid")
+			if tok == "tok_contacts" {
+				// ContactsSecret sees both email and biz_mail; Contacts "email" must win over biz_mail!
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"errcode":    0,
+					"userid":     uid,
+					"name":       "张三",
+					"department": []int64{10},
+					"email":      "zhangsan@realcorp.com",
+					"biz_mail":   "zhangsan@qyycs.wecom.work",
+					"status":     1,
+				})
+				return
+			}
+			// Self-built app CorpSecret returns errcode=0 with sensitive email fields redacted to ""
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"errcode":    0,
+				"userid":     uid,
+				"name":       "张三",
+				"department": []int64{10},
+				"email":      "",
+				"biz_mail":   "",
+				"status":     1,
+			})
+		case "/cgi-bin/auth/getuserdetail":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"errcode":  0,
+				"userid":   "wangwu",
+				"email":    "",
+				"biz_mail": "wangwu@exmail.realcorp.com",
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	wRepo := newFakeWeComRepo()
+	uExistingPlaceholder := &types.User{
+		ID:          "u-zhangsan",
+		Username:    "张三",
+		Email:       "zhangsan@placeholder.local", // previously generated placeholder email!
+		WeComUserID: wecomStrPtr("zhangsan"),
+		WeComCorpID: wecomStrPtr(corpID),
+		IsActive:    true,
+	}
+	uRepo := &fakeScopeUserRepo{
+		users: map[string]*types.User{
+			uExistingPlaceholder.ID: uExistingPlaceholder,
+		},
+	}
+	wRepo.boundUsers = []*types.User{uExistingPlaceholder}
+
+	wSvc := &wecomService{
+		repo:     wRepo,
+		userRepo: uRepo,
+		client:   infrawecom.NewTestClient(srv.Client()),
+	}
+
+	stWithContacts := &types.WeComRuntimeSettings{
+		Enabled:            true,
+		CorpID:             corpID,
+		AgentID:            "1000002",
+		CorpSecret:         corpSecret,
+		ContactsSecret:     contactsSecret,
+		APIBaseURL:         srv.URL,
+		DefaultEmailDomain: "placeholder.local",
+		DefaultRole:        types.TenantRoleViewer,
+	}
+
+	// 1. With ContactsSecret configured, login member resolution MUST get "zhangsan@realcorp.com" (preferring email over biz_mail), NOT ""
+	m1 := wSvc.resolveLiveMemberForLogin(ctx, stWithContacts, &infrawecom.AuthUserIdentity{UserID: "zhangsan"})
+	require.Equal(t, "zhangsan@realcorp.com", m1.Email)
+
+	// 2. Without ContactsSecret, if wecom_members already has a synced email, redacted CorpSecret user/get MUST NOT overwrite it with ""
+	_ = wRepo.UpsertMember(ctx, &types.WeComMember{
+		CorpID:        corpID,
+		WeComUserID:   "lisi",
+		Name:          "李四",
+		Email:         "lisi@realcorp.com",
+		Status:        1,
+		DepartmentIDs: []int64{10},
+	})
+	stNoContacts := *stWithContacts
+	stNoContacts.ContactsSecret = ""
+	m2 := wSvc.resolveLiveMemberForLogin(ctx, &stNoContacts, &infrawecom.AuthUserIdentity{UserID: "lisi"})
+	require.Equal(t, "lisi@realcorp.com", m2.Email, "cached contacts email must be preserved when CorpSecret redacts email")
+
+	// 3. OAuth2 user_ticket enriches email via cgi-bin/auth/getuserdetail (falling back to biz_mail when email is empty)
+	m3 := wSvc.resolveLiveMemberForLogin(ctx, &stNoContacts, &infrawecom.AuthUserIdentity{
+		UserID:     "wangwu",
+		UserTicket: "ticket_xyz",
+	})
+	require.Equal(t, "wangwu@exmail.realcorp.com", m3.Email)
+
+	// 4. Existing user whose email was previously generated as "zhangsan@placeholder.local" is auto-healed to real contacts email!
+	wSvc.reconcileBoundUsersAfterSync(ctx, stWithContacts, nil, []*types.WeComMember{m1})
+	require.Equal(t, "zhangsan@realcorp.com", uExistingPlaceholder.Email)
 }

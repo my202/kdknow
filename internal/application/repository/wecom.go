@@ -78,6 +78,15 @@ func (r *wecomRepository) ListDepartments(ctx context.Context, corpID string) ([
 func (r *wecomRepository) ReplaceMembers(ctx context.Context, corpID string, members []*types.WeComMember) error {
 	now := time.Now().UTC()
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var prev []*types.WeComMember
+		_ = tx.Where("corp_id = ?", corpID).Find(&prev).Error
+		prevByUID := make(map[string]*types.WeComMember, len(prev))
+		for _, pm := range prev {
+			if pm != nil && pm.WeComUserID != "" {
+				prevByUID[pm.WeComUserID] = pm
+			}
+		}
+
 		if err := tx.Where("corp_id = ?", corpID).Delete(&types.WeComMember{}).Error; err != nil {
 			return err
 		}
@@ -89,6 +98,17 @@ func (r *wecomRepository) ReplaceMembers(ctx context.Context, corpID string, mem
 			m.UpdatedAt = now
 			if m.DepartmentIDs == nil {
 				m.DepartmentIDs = types.Int64Slice{}
+			}
+			if old, ok := prevByUID[m.WeComUserID]; ok {
+				if strings.TrimSpace(m.Email) == "" && strings.TrimSpace(old.Email) != "" {
+					m.Email = old.Email
+				}
+				if strings.TrimSpace(m.Avatar) == "" && strings.TrimSpace(old.Avatar) != "" {
+					m.Avatar = old.Avatar
+				}
+				if strings.TrimSpace(m.Alias) == "" && strings.TrimSpace(old.Alias) != "" {
+					m.Alias = old.Alias
+				}
 			}
 		}
 		return tx.CreateInBatches(members, 200).Error

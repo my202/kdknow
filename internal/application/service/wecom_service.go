@@ -694,11 +694,18 @@ func (s *wecomService) reconcileBoundUsersAfterSync(
 			continue
 		}
 
-		// Re-apply union role in target workspace when departments change
+		// Re-apply union role and backfill real contacts email if user previously had a placeholder email
 		deptSet := expandDepartmentsWithAncestors(m.DepartmentIDs, parentMap)
 		unionRole, grantSysAdmin := computeRoleUnion(st.DefaultRole, wid, deptSet, rules)
+		userChanged := false
 		if grantSysAdmin && !u.IsSystemAdmin {
 			u.IsSystemAdmin = true
+			userChanged = true
+		}
+		if s.maybeUpdateBoundUserEmail(ctx, u, m.Email) {
+			userChanged = true
+		}
+		if userChanged {
 			_ = s.userRepo.UpdateUser(ctx, u)
 		}
 		if targetTenantID > 0 && s.memberService != nil {
@@ -940,6 +947,130 @@ func (s *wecomService) DeleteRoleRule(ctx context.Context, tenantID uint64, rule
 	return nil
 }
 
+// mergeWeComMemberFields supplements missing profile fields (especially Email, Name, Avatar,
+// Alias, and DepartmentIDs) on dst from src so redacted self-built app responses never wipe
+// out fields previously obtained from Contacts Sync.
+func mergeWeComMemberFields(dst, src *types.WeComMember) {
+	if dst == nil || src == nil {
+		return
+	}
+	if strings.TrimSpace(dst.Email) == "" && strings.TrimSpace(src.Email) != "" {
+		dst.Email = strings.TrimSpace(src.Email)
+	}
+	if (strings.TrimSpace(dst.Name) == "" || dst.Name == dst.WeComUserID) &&
+		strings.TrimSpace(src.Name) != "" && src.Name != src.WeComUserID {
+		dst.Name = strings.TrimSpace(src.Name)
+	}
+	if strings.TrimSpace(dst.Alias) == "" && strings.TrimSpace(src.Alias) != "" {
+		dst.Alias = strings.TrimSpace(src.Alias)
+	}
+	if strings.TrimSpace(dst.Avatar) == "" && strings.TrimSpace(src.Avatar) != "" {
+		dst.Avatar = strings.TrimSpace(src.Avatar)
+	}
+	if len(dst.DepartmentIDs) == 0 && len(src.DepartmentIDs) > 0 {
+		dst.DepartmentIDs = src.DepartmentIDs
+	}
+}
+
+// maybeUpdateBoundUserEmail updates a WeCom-bound user's local Email to realContactsEmail
+// when WeCom Contacts provides a valid email address that differs from user.Email and is
+// not already occupied by another user account.
+func (s *wecomService) maybeUpdateBoundUserEmail(ctx context.Context, user *types.User, realContactsEmail string) bool {
+	if user == nil || s.userRepo == nil {
+		return false
+	}
+	realEmail := strings.TrimSpace(realContactsEmail)
+	if realEmail == "" || !strings.Contains(realEmail, "@") {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(user.Email), realEmail) {
+		return false
+	}
+	existing, err := s.userRepo.GetUserByEmail(ctx, realEmail)
+	if err == nil && existing != nil && existing.ID != user.ID {
+		return false
+	}
+	user.Email = realEmail
+	return true
+}
+
+// resolveLiveMemberForLogin fetches the logging-in employee's latest departments and contacts
+// email, preferring ContactsSecret (which has full Contacts email read permission) over
+// CorpSecret (which Enterprise WeChat redacts email on by default), enriching via OAuth
+// user_ticket when available, and preserving any already-synced wecom_members email.
+func (s *wecomService) resolveLiveMemberForLogin(
+	ctx context.Context,
+	st *types.WeComRuntimeSettings,
+	ident *infrawecom.AuthUserIdentity,
+) *types.WeComMember {
+	var cached *types.WeComMember
+	if s.repo != nil {
+		cached, _ = s.repo.GetMember(ctx, st.CorpID, ident.UserID)
+	}
+
+	var member *types.WeComMember
+	contactsSecret := strings.TrimSpace(st.ContactsSecret)
+	corpSecret := strings.TrimSpace(st.CorpSecret)
+
+	if s.client != nil {
+		// 1. Prefer ContactsSecret first so cgi-bin/user/get returns unredacted Contacts email
+		if contactsSecret != "" {
+			if m, err := s.client.GetMemberDetail(ctx, st.APIBaseURL, st.CorpID, contactsSecret, ident.UserID); err == nil && m != nil {
+				member = m
+			}
+		}
+		// 2. Query CorpSecret if ContactsSecret was unset/failed, or to supplement any missing fields
+		if corpSecret != "" && (member == nil || strings.TrimSpace(member.Email) == "" || len(member.DepartmentIDs) == 0) {
+			if m, err := s.client.GetMemberDetail(ctx, st.APIBaseURL, st.CorpID, corpSecret, ident.UserID); err == nil && m != nil {
+				if member == nil {
+					member = m
+				} else {
+					mergeWeComMemberFields(member, m)
+				}
+			}
+		}
+		// 3. Enrich via OAuth2 user_ticket (cgi-bin/auth/getuserdetail) if email is still empty
+		if (member == nil || strings.TrimSpace(member.Email) == "") && ident.UserTicket != "" && corpSecret != "" {
+			if sens, err := s.client.GetAuthUserDetail(ctx, st.APIBaseURL, st.CorpID, corpSecret, ident.UserTicket); err == nil && sens != nil {
+				if member == nil {
+					member = &types.WeComMember{
+						CorpID:        st.CorpID,
+						WeComUserID:   ident.UserID,
+						Name:          ident.UserID,
+						Status:        types.WeComMemberStatusActive,
+						DepartmentIDs: types.Int64Slice{},
+					}
+				}
+				if strings.TrimSpace(member.Email) == "" && sens.Email != "" {
+					member.Email = sens.Email
+				}
+				if strings.TrimSpace(member.Avatar) == "" && sens.Avatar != "" {
+					member.Avatar = sens.Avatar
+				}
+			}
+		}
+	}
+
+	// 4. Preserve email/name/avatar/departments from cached contacts sync so redacted user/get never wipes them out
+	if member == nil {
+		if cached != nil {
+			cp := *cached
+			member = &cp
+		} else {
+			member = &types.WeComMember{
+				CorpID:        st.CorpID,
+				WeComUserID:   ident.UserID,
+				Name:          ident.UserID,
+				Status:        types.WeComMemberStatusActive,
+				DepartmentIDs: types.Int64Slice{},
+			}
+		}
+	} else if cached != nil {
+		mergeWeComMemberFields(member, cached)
+	}
+	return member
+}
+
 func (s *wecomService) AuthenticateCode(ctx context.Context, code string) (*types.OIDCCallbackResponse, error) {
 	code = strings.TrimSpace(code)
 	if code == "" {
@@ -959,33 +1090,13 @@ func (s *wecomService) AuthenticateCode(ctx context.Context, code string) (*type
 		return nil, err
 	}
 
-	// 2. Immediately fetch live member profile & current department list (zero-delay activation for new hires!)
-	member, err := s.client.GetMemberDetail(ctx, st.APIBaseURL, st.CorpID, st.CorpSecret, ident.UserID)
-	if err != nil {
-		// If corpSecret cannot read full user/get but contactsSecret is set, try contactsSecret
-		if st.ContactsSecret != "" {
-			member, err = s.client.GetMemberDetail(ctx, st.APIBaseURL, st.CorpID, st.ContactsSecret, ident.UserID)
-		}
-		if err != nil {
-			// Fallback to cached directory member or minimal active record
-			if cached, _ := s.repo.GetMember(ctx, st.CorpID, ident.UserID); cached != nil {
-				member = cached
-			} else {
-				member = &types.WeComMember{
-					CorpID:        st.CorpID,
-					WeComUserID:   ident.UserID,
-					Name:          ident.UserID,
-					Status:        types.WeComMemberStatusActive,
-					DepartmentIDs: types.Int64Slice{},
-				}
-			}
-		}
-	}
+	// 2. Immediately fetch live member profile, contacts email & current department list
+	member := s.resolveLiveMemberForLogin(ctx, st, ident)
 	if !member.IsAllowedToLogin() {
 		return nil, errors.New("您的企业微信账号已停用或已离职，无法登录系统")
 	}
 
-	// Persist live department membership right away!
+	// Persist live department membership & preserved contacts email right away!
 	_ = s.repo.UpsertMember(ctx, member)
 
 	// 3. Match or auto-provision local User
@@ -1024,11 +1135,14 @@ func (s *wecomService) AuthenticateCode(ctx context.Context, code string) (*type
 			targetTenantID = user.TenantID
 		}
 	} else {
-		// Keep avatar & corp_id fresh
+		// Keep email (replacing any old placeholder email with real contacts email), avatar & corp_id fresh
 		updated := false
 		if user.WeComCorpID == nil || *user.WeComCorpID != st.CorpID {
 			cid := st.CorpID
 			user.WeComCorpID = &cid
+			updated = true
+		}
+		if s.maybeUpdateBoundUserEmail(ctx, user, member.Email) {
 			updated = true
 		}
 		if user.Avatar == "" && member.Avatar != "" {
