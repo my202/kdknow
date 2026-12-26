@@ -26,9 +26,9 @@ export function mcpServerKey(name: string, id = ''): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
-  if (slug) return `weknora-${slug}`
+  if (slug) return `kdknow-${slug}`
   const idSlug = (id || '').replace(/[^a-z0-9]/gi, '').slice(0, 8).toLowerCase()
-  return idSlug ? `weknora-${idSlug}` : 'weknora'
+  return idSlug ? `kdknow-${idSlug}` : 'kdknow'
 }
 
 /** Cursor-compatible JSON for a native Streamable HTTP connection. Other clients use their own setup format. */

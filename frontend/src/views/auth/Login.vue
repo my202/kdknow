@@ -96,30 +96,12 @@
     </div>
 
     <!-- Logo - Top Left -->
-    <a href="https://github.com/Tencent/WeKnora" target="_blank" class="header-logo" :title="$t('common.github')">
-      <img src="@/assets/img/weknora.png" alt="WeKnora" class="logo-image" />
-    </a>
+    <div class="header-logo">
+      <img src="@/assets/img/kdknow-login-logo.png" alt="KDKnow" class="logo-image" />
+    </div>
 
     <!-- Header Links - Top Right -->
     <div class="header-links">
-      <a href="https://weknora.weixin.qq.com" target="_blank" class="header-link" :title="$t('common.website')">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
-          stroke-linecap="round">
-          <circle cx="12" cy="12" r="10" />
-          <line x1="2" y1="12" x2="22" y2="12" />
-          <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
-        </svg>
-        <span class="link-text">{{ $t('common.website') }}</span>
-      </a>
-
-      <a href="https://github.com/Tencent/WeKnora" target="_blank" class="header-link" :title="$t('common.info')">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
-          <path
-            d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z" />
-        </svg>
-        <span class="link-text">GitHub</span>
-      </a>
-
       <div class="language-switch">
         <button @click="toggleLanguageMenu" class="header-link" :title="currentLangOption?.label">
           <span class="lang-flag-icon">{{ currentLangOption?.flag }}</span>
@@ -193,12 +175,103 @@
             {{ inviteLookupError }}
           </div>
           <div class="form-header">
-            <h2 class="form-title">{{ $t('auth.login') }}</h2>
-            <p class="form-welcome">{{ $t('auth.subtitle') }}</p>
-            <p v-if="registrationEnabled" class="form-hint">{{ $t('auth.loginHint') }}</p>
+            <h2 class="form-title">
+              {{
+                wecomEnabled && (!passwordLoginEnabled || activeLoginTab === 'wecom')
+                  ? $t('wecom.login.qrTitle')
+                  : $t('auth.login')
+              }}
+            </h2>
+            <p class="form-welcome">
+              {{
+                wecomEnabled && (!passwordLoginEnabled || activeLoginTab === 'wecom')
+                  ? $t('wecom.login.qrSubtitle')
+                  : $t('auth.subtitle')
+              }}
+            </p>
+            <p v-if="registrationEnabled && (!wecomEnabled || activeLoginTab === 'password')" class="form-hint">
+              {{ $t('auth.loginHint') }}
+            </p>
           </div>
 
-          <div class="form-content">
+          <!-- 企业微信扫码 / 账号密码登录 Tab 切换（仅当两者同时开启时显示） -->
+          <div v-if="wecomEnabled && passwordLoginEnabled" class="login-mode-tabs" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              class="login-mode-tab"
+              :class="{ active: activeLoginTab === 'wecom' }"
+              :aria-selected="activeLoginTab === 'wecom'"
+              @click="switchLoginTab('wecom')"
+            >
+              <t-icon name="qrcode" size="16px" />
+              <span>{{ $t('wecom.login.tabQr') }}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="login-mode-tab"
+              :class="{ active: activeLoginTab === 'password' }"
+              :aria-selected="activeLoginTab === 'password'"
+              @click="switchLoginTab('password')"
+            >
+              <t-icon name="user-password" size="16px" />
+              <span>{{ $t('wecom.login.tabPassword') }}</span>
+            </button>
+          </div>
+
+          <!-- 企业微信扫码登录面板 -->
+          <div
+            v-show="wecomEnabled && (!passwordLoginEnabled || activeLoginTab === 'wecom')"
+            class="form-content wecom-login-content"
+          >
+            <div v-if="wecomVerifying" class="wecom-qr-status">
+              <t-loading size="medium" :text="$t('wecom.login.verifying')" />
+            </div>
+            <div v-else-if="wecomQrError" class="wecom-qr-status wecom-qr-status--error">
+              <p>{{ wecomQrError }}</p>
+              <t-button theme="primary" variant="outline" size="small" @click="refreshWeComQr">
+                {{ $t('wecom.login.qrRetry') }}
+              </t-button>
+            </div>
+            <div v-show="!wecomVerifying && !wecomQrError" class="wecom-qr-panel-wrap">
+              <div v-if="wecomQrLoading" class="wecom-qr-loading">
+                <t-loading size="small" :text="$t('wecom.login.qrLoading')" />
+              </div>
+              <div id="kdknow-wecom-qr" ref="wecomQrContainerRef" class="wecom-qr-mount" />
+            </div>
+
+            <t-button
+              theme="default"
+              variant="outline"
+              size="large"
+              block
+              class="wecom-workbench-btn"
+              :disabled="wecomVerifying"
+              @click="handleWeComDirectRedirect"
+            >
+              {{ $t('wecom.login.workbenchBtn') }}
+            </t-button>
+
+            <div v-if="oidcEnabled" class="oidc-divider">
+              <span>{{ $t('auth.orContinueWith') }}</span>
+            </div>
+
+            <t-button
+              v-if="oidcEnabled"
+              theme="default"
+              size="large"
+              block
+              :loading="oidcLoading"
+              :disabled="loading || wecomVerifying"
+              class="oidc-button"
+              @click="handleOIDCLogin"
+            >
+              {{ oidcLoading ? $t('auth.redirectingToOIDC') : oidcLoginText }}
+            </t-button>
+          </div>
+
+          <div v-if="passwordLoginEnabled && (!wecomEnabled || activeLoginTab === 'password')" class="form-content">
             <t-form ref="formRef" :data="formData" :rules="formRules" @submit="handleLogin" layout="vertical"
               label-align="top">
               <t-form-item :label="$t('auth.email')" name="email">
@@ -350,16 +423,26 @@ import 'swiper/css'
 import 'swiper/css/effect-fade'
 import 'swiper/css/pagination'
 import {
+  createWWLoginPanel,
+  WWLoginType,
+  WWLoginRedirectType,
+  WWLoginPanelSizeType,
+  WWLoginLangType,
+} from '@wecom/jssdk'
+import {
   login,
   register,
   getOIDCAuthorizationURL,
   getOIDCConfig,
   autoSetup,
   getAuthConfig,
+  getWeComAuthConfig,
+  loginWithWeCom,
   userInfoFromApi,
   getInvitationByToken,
   registerByInvite,
   type InviteLookup,
+  type WeComPublicAuthConfigResponse,
 } from '@/api/auth'
 import { useAuthStore } from '@/stores/auth'
 import { normalizeMainLocale, setI18nLanguage } from '@/i18n'
@@ -418,7 +501,19 @@ const oidcEnabled = ref(false)
 const oidcProviderName = ref('')
 // Wait for configuration before showing a registration entry.
 const registrationMode = ref('')
-const registrationEnabled = computed(() => canRegister(registrationMode.value, !!inviteLookup.value))
+const passwordLoginEnabled = ref(true)
+const wecomEnabled = ref(false)
+const activeLoginTab = ref<'wecom' | 'password'>('password')
+const wecomConfig = ref<WeComPublicAuthConfigResponse | null>(null)
+const wecomQrContainerRef = ref<HTMLElement | null>(null)
+const wecomQrLoading = ref(false)
+const wecomQrError = ref('')
+const wecomVerifying = ref(false)
+let wwLoginInstance: { unmount?: () => void } | undefined
+
+const registrationEnabled = computed(
+  () => passwordLoginEnabled.value && canRegister(registrationMode.value, !!inviteLookup.value),
+)
 const complexPasswordEnabled = ref(false)
 
 // invite-link state. When the URL carries ?token=xxx we resolve it to
@@ -526,9 +621,12 @@ const selectLanguage = async (lang: string) => {
     const applied = await setI18nLanguage(requested)
     if (applied === requested) {
       MessagePlugin.success(t('language.languageSaved'))
+      if (wecomEnabled.value && (!passwordLoginEnabled.value || activeLoginTab.value === 'wecom')) {
+        void mountWeComQrPanel()
+      }
     }
   } catch (err) {
-    console.error('[WeKnora] Failed to switch language:', err)
+    console.error('[KDKnow] Failed to switch language:', err)
     MessagePlugin.error(t('common.failed'))
   }
 }
@@ -548,6 +646,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   document.removeEventListener('click', handleClickOutside)
+  unmountWeComQrPanel()
 })
 
 const persistLoginResponse = async (response: any, skipRedirect = false) => {
@@ -624,10 +723,134 @@ const loadAuthConfig = async () => {
     const response = await getAuthConfig()
     registrationMode.value = response.success ? response.registration_mode : ''
     complexPasswordEnabled.value = response.complex_password_enabled
+    if (typeof response.password_login_enabled === 'boolean') {
+      passwordLoginEnabled.value = response.password_login_enabled
+    }
   } catch {
     registrationMode.value = ''
     complexPasswordEnabled.value = false
   }
+}
+
+const unmountWeComQrPanel = () => {
+  try {
+    wwLoginInstance?.unmount?.()
+  } catch {
+    // ignore SDK cleanup errors
+  }
+  wwLoginInstance = undefined
+  if (wecomQrContainerRef.value) {
+    wecomQrContainerRef.value.innerHTML = ''
+  }
+}
+
+const mountWeComQrPanel = async () => {
+  const cfg = wecomConfig.value
+  if (!cfg || !cfg.enabled || !cfg.corp_id || !cfg.agent_id || !cfg.redirect_uri) return
+  unmountWeComQrPanel()
+  await nextTick()
+  if (!wecomQrContainerRef.value) return
+
+  wecomQrLoading.value = true
+  wecomQrError.value = ''
+  try {
+    wwLoginInstance = createWWLoginPanel({
+      el: wecomQrContainerRef.value,
+      params: {
+        login_type: WWLoginType.corpApp,
+        appid: cfg.corp_id,
+        agentid: cfg.agent_id,
+        redirect_uri: cfg.redirect_uri,
+        state: cfg.state || '',
+        redirect_type: WWLoginRedirectType.callback,
+        panel_size: WWLoginPanelSizeType.small,
+        lang: currentLanguage.value.toLowerCase().startsWith('zh')
+          ? WWLoginLangType.zh
+          : WWLoginLangType.en,
+      },
+      onLoginSuccess: async ({ code }) => {
+        if (!code) return
+        wecomVerifying.value = true
+        try {
+          const loginResp = await loginWithWeCom({
+            code,
+            state: cfg.state || '',
+          })
+          if (loginResp.success) {
+            if (inviteToken.value) {
+              await persistLoginResponse(loginResp, true)
+              await acceptAndEnter(inviteToken.value)
+              return
+            }
+            await persistLoginResponse(loginResp)
+            notifyLoginSuccess(loginResp, t, tm, formatRole, roleIcon)
+          } else {
+            MessagePlugin.error(loginResp.message || t('auth.loginError'))
+            await refreshWeComQr()
+          }
+        } catch (err: any) {
+          MessagePlugin.error(err?.message || t('auth.loginErrorRetry'))
+          await refreshWeComQr()
+        } finally {
+          wecomVerifying.value = false
+        }
+      },
+      onLoginFail: (err) => {
+        console.warn('[KDKnow] WeCom QR login error:', err)
+        wecomQrError.value = t('wecom.login.qrLoadFailed')
+      },
+    })
+  } catch (err) {
+    console.error('[KDKnow] Failed to mount WeCom QR panel:', err)
+    wecomQrError.value = t('wecom.login.qrLoadFailed')
+  } finally {
+    wecomQrLoading.value = false
+  }
+}
+
+const loadWeComConfig = async () => {
+  try {
+    const resp = await getWeComAuthConfig()
+    if (typeof resp.password_login_enabled === 'boolean') {
+      passwordLoginEnabled.value = resp.password_login_enabled
+    }
+    wecomEnabled.value = Boolean(resp.success && resp.enabled && resp.corp_id && resp.agent_id)
+    wecomConfig.value = wecomEnabled.value ? resp : null
+    if (!passwordLoginEnabled.value) {
+      isRegisterMode.value = false
+    }
+    if (wecomEnabled.value) {
+      activeLoginTab.value = 'wecom'
+      if (!isRegisterMode.value) {
+        await mountWeComQrPanel()
+      }
+    } else {
+      activeLoginTab.value = 'password'
+      unmountWeComQrPanel()
+    }
+  } catch {
+    wecomEnabled.value = false
+    wecomConfig.value = null
+  }
+}
+
+const refreshWeComQr = async () => {
+  wecomQrError.value = ''
+  await loadWeComConfig()
+}
+
+const switchLoginTab = async (tab: 'wecom' | 'password') => {
+  activeLoginTab.value = tab
+  if (tab === 'wecom') {
+    await refreshWeComQr()
+  }
+}
+
+const handleWeComDirectRedirect = () => {
+  if (inviteToken.value) {
+    sessionStorage.setItem('weknora_pending_invite_token', inviteToken.value)
+  }
+  window.location.href = `${window.location.origin}${getApiBaseUrl()}/api/v1/auth/wecom/start`
 }
 
 const handleOIDCLogin = async () => {
@@ -788,12 +1011,14 @@ onMounted(async () => {
         inviteLookupError.value = resp.message || t('inviteRegister.invalidBody')
         loadOIDCConfig()
         loadAuthConfig()
+        void loadWeComConfig()
         return
       }
     } catch {
       inviteLookupError.value = t('inviteRegister.invalidBody')
       loadOIDCConfig()
       loadAuthConfig()
+      void loadWeComConfig()
       return
     } finally {
       inviteLookupLoading.value = false
@@ -807,6 +1032,7 @@ onMounted(async () => {
 
     // 3. Only enabled registration modes may create an invited account.
     await loadAuthConfig()
+    await loadWeComConfig()
     isRegisterMode.value = registrationEnabled.value
     loadOIDCConfig()
     return
@@ -830,7 +1056,8 @@ onMounted(async () => {
   }
 
   loadOIDCConfig()
-  loadAuthConfig()
+  await loadAuthConfig()
+  await loadWeComConfig()
 })
 </script>
 
@@ -1821,6 +2048,89 @@ onMounted(async () => {
     display: none;
   }
 }
+
+.login-mode-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  margin-bottom: 20px;
+  border-radius: var(--app-radius-lg);
+  background: var(--td-bg-color-secondarycontainer);
+}
+
+.login-mode-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 12px;
+  border: none;
+  border-radius: var(--app-radius-md);
+  background: transparent;
+  font-size: var(--app-text-md);
+  font-weight: 500;
+  color: var(--td-text-color-secondary);
+  cursor: pointer;
+  transition: background-color var(--app-motion-fast) ease, color var(--app-motion-fast) ease;
+
+  &.active {
+    background: var(--td-bg-color-container);
+    color: var(--td-brand-color);
+    font-weight: 600;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+  }
+}
+
+.wecom-login-content {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 14px;
+}
+
+.wecom-qr-panel-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 340px;
+  padding: 8px 0;
+  border: 1px solid var(--td-component-stroke);
+  border-radius: var(--app-radius-xl);
+  background: #ffffff;
+}
+
+.wecom-qr-mount {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 320px;
+}
+
+.wecom-qr-loading,
+.wecom-qr-status {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 260px;
+  padding: 20px;
+  text-align: center;
+  font-size: var(--app-text-md);
+  color: var(--td-text-color-secondary);
+
+  &--error {
+    border: 1px dashed var(--td-error-color-5);
+    border-radius: var(--app-radius-xl);
+    color: var(--td-error-color);
+  }
+}
+
+.wecom-workbench-btn {
+  margin-top: 2px;
+}
 </style>
 
 <style lang="less">
@@ -1837,10 +2147,6 @@ html[theme-mode="dark"] {
 
   .connection-line {
     stroke: rgba(255, 255, 255, 0.25);
-  }
-
-  .header-logo .logo-image {
-    filter: invert(1) hue-rotate(180deg) brightness(1.1);
   }
 
   .header-link {

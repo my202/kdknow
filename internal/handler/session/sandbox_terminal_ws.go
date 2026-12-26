@@ -292,6 +292,9 @@ func (h *Handler) terminalProvisionPin(
 	if agent == nil {
 		return service.SandboxPin{}
 	}
+	if h.checkOwnAgentScope(ctx, c, agent, agentTenantID) != nil {
+		return service.SandboxPin{}
+	}
 	// resolveAgent reports 0 for the caller's own agent, which is exactly the
 	// "use the request workspace" fallback SandboxPin.TenantOr applies.
 	return service.SandboxPin{

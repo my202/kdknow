@@ -86,11 +86,6 @@
           <OllamaSettings />
         </div>
 
-        <!-- WeKnora Cloud -->
-        <div v-if="currentSection === 'weknoracloud'" class="section">
-          <WeKnoraCloudSettings />
-        </div>
-
         <!-- 模型配置 -->
         <div v-if="currentSection === 'models'" class="section">
           <ModelSettings />
@@ -378,7 +373,6 @@ const navItems = computed(() => {
   const all: NavItem[] = [
     { key: 'general', icon: 'setting', label: t('general.title') },
     { key: 'ollama', icon: 'server', label: 'Ollama' },
-    { key: 'weknoracloud', icon: '', label: 'WeKnora Cloud' },
     { key: 'model-governance', icon: 'chart-bar', label: t('modelGovernance.title') },
     { key: 'system-model-usage', icon: 'chart-bar', label: t('modelGovernance.platform') },
     { key: 'models', icon: 'control-platform', label: t('settings.modelManagement') },
@@ -435,7 +429,7 @@ const navGroups = computed<NavGroup[]>(() => {
     {
       key: 'models_runtime',
       label: t('settings.navGroups.modelsRuntime'),
-      items: pickItems(['models', 'model-governance', 'ollama', 'weknoracloud']),
+      items: pickItems(['models', 'model-governance', 'ollama']),
     },
     {
       key: 'integrations',

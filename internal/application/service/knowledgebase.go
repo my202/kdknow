@@ -67,6 +67,7 @@ type knowledgeBaseService struct {
 	audit           interfaces.AuditLogService
 	resourceCatalog interfaces.ResourceCatalog
 	wikiRepo        interfaces.WikiPageRepository
+	resourceAccess  interfaces.ResourceAccessService
 }
 
 // NewKnowledgeBaseService creates a new knowledge base service
@@ -125,6 +126,11 @@ func NewKnowledgeBaseService(repo interfaces.KnowledgeBaseRepository,
 //   - interfaces.KnowledgeBaseRepository: Knowledge base repository
 func (s *knowledgeBaseService) GetRepository() interfaces.KnowledgeBaseRepository {
 	return s.repo
+}
+
+// SetResourceAccessService wires Enterprise WeChat department/member visibility filtering.
+func (s *knowledgeBaseService) SetResourceAccessService(svc interfaces.ResourceAccessService) {
+	s.resourceAccess = svc
 }
 
 // CreateKnowledgeBase creates a new knowledge base.
@@ -347,6 +353,15 @@ func (s *knowledgeBaseService) GetKnowledgeBaseByID(ctx context.Context, id stri
 	}
 
 	kb.EnsureDefaults()
+	if s.resourceAccess != nil && kb.TenantID != 0 {
+		if modes, mErr := s.resourceAccess.GetScopeModesMap(ctx, kb.TenantID, types.ResourceScopeTypeKnowledgeBase); mErr == nil {
+			if mode, ok := modes[kb.ID]; ok {
+				kb.ScopeMode = mode
+			} else {
+				kb.ScopeMode = types.ResourceScopeModeAll
+			}
+		}
+	}
 	return kb, nil
 }
 
@@ -367,6 +382,15 @@ func (s *knowledgeBaseService) GetKnowledgeBaseByIDOnly(ctx context.Context, id 
 	}
 
 	kb.EnsureDefaults()
+	if s.resourceAccess != nil && kb.TenantID != 0 {
+		if modes, mErr := s.resourceAccess.GetScopeModesMap(ctx, kb.TenantID, types.ResourceScopeTypeKnowledgeBase); mErr == nil {
+			if mode, ok := modes[kb.ID]; ok {
+				kb.ScopeMode = mode
+			} else {
+				kb.ScopeMode = types.ResourceScopeModeAll
+			}
+		}
+	}
 	return kb, nil
 }
 
@@ -401,6 +425,22 @@ func (s *knowledgeBaseService) ListKnowledgeBases(ctx context.Context) ([]*types
 			"tenant_id": tenantID,
 		})
 		return nil, err
+	}
+
+	if s.resourceAccess != nil {
+		caller := types.CallerFromContext(ctx)
+		if caller.TenantID == 0 || caller.TenantID == tenantID {
+			filtered, fErr := s.resourceAccess.FilterAccessibleKnowledgeBases(
+				ctx, tenantID, caller.UserID, caller.Role, kbs,
+			)
+			if fErr != nil {
+				logger.ErrorWithFields(ctx, fErr, map[string]interface{}{
+					"tenant_id": tenantID,
+				})
+				return nil, fErr
+			}
+			kbs = filtered
+		}
 	}
 
 	// Query knowledge count and chunk count for each knowledge base

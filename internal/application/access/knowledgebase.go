@@ -7,9 +7,37 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/Tencent/WeKnora/internal/types"
 )
+
+// SameTenantKBScopeChecker evaluates department/member visibility restrictions
+// for same-workspace Knowledge Bases. When nil, same-workspace KBs retain
+// default full workspace visibility.
+type SameTenantKBScopeChecker interface {
+	CanAccessKnowledgeBase(ctx context.Context, tenantID uint64, callerID string, callerRole types.TenantRole, kb *types.KnowledgeBase) (bool, error)
+	CanAccessKnowledgeBaseID(ctx context.Context, tenantID uint64, callerID string, callerRole types.TenantRole, kbID string) (bool, error)
+}
+
+var (
+	sameTenantKBScopeMu      sync.RWMutex
+	sameTenantKBScopeChecker SameTenantKBScopeChecker
+)
+
+// RegisterSameTenantKBScopeChecker installs the same-workspace KB visibility evaluator.
+func RegisterSameTenantKBScopeChecker(checker SameTenantKBScopeChecker) {
+	sameTenantKBScopeMu.Lock()
+	sameTenantKBScopeChecker = checker
+	sameTenantKBScopeMu.Unlock()
+}
+
+func getSameTenantKBScopeChecker() SameTenantKBScopeChecker {
+	sameTenantKBScopeMu.RLock()
+	c := sameTenantKBScopeChecker
+	sameTenantKBScopeMu.RUnlock()
+	return c
+}
 
 // Resource access errors retain distinct adapter response mappings.
 var (
@@ -115,6 +143,24 @@ func ResolveKB(ctx context.Context, request KBRequest, kb *types.KnowledgeBase, 
 		}, nil
 	}
 	if kb.TenantID == request.Caller.TenantID {
+		if checker := getSameTenantKBScopeChecker(); checker != nil {
+			allowed, err := checker.CanAccessKnowledgeBase(
+				ctx,
+				request.Caller.TenantID,
+				request.Caller.UserID,
+				request.Caller.Role,
+				kb,
+			)
+			if err != nil {
+				return nil, ErrForbidden
+			}
+			if !allowed {
+				if required == types.OrgRoleViewer && HasKBGrant(ctx, kb.ID, kb.TenantID, types.OrgRoleViewer) {
+					return grant(types.OrgRoleViewer)
+				}
+				return nil, ErrForbidden
+			}
+		}
 		return grant(types.OrgRoleAdmin)
 	}
 	if shares != nil {

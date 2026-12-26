@@ -57,6 +57,10 @@ function fixture() {
     '@/api/embed': { listEmbedChannels: async () => ({ data: [] }) },
     '@/api/skill': {},
     '@/api/system': { isNamedSandboxBackend: () => true },
+    '@/api/wecom': {
+      updateAgentAccessScope: async () => ({ success: true }),
+      updateKBAccessScope: async () => ({ success: true }),
+    },
     '@/utils/clipboard': { copyWithToast() {} },
   }
   function evaluate(code: string) {

@@ -69,6 +69,10 @@ func (h *Handler) UploadTemporaryDocument(c *gin.Context) {
 		c.Error(apperrors.NewNotFoundError("Shared agent not found"))
 		return
 	}
+	if err := h.checkOwnAgentScope(ctx, c, agent, resourceTenantID); err != nil {
+		c.Error(err)
+		return
+	}
 	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(fileHeader.Filename)), ".")
 	options := types.TemporaryDocumentCreateOptions{ParserEngine: strings.TrimSpace(c.PostForm("parser_engine"))}
 	if agent != nil {

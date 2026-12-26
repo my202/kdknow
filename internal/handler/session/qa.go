@@ -296,6 +296,9 @@ func (h *Handler) parseQARequest(c *gin.Context, logPrefix string) (*qaRequestCo
 	if request.AgentSourceTenantID != 0 && customAgent == nil {
 		return nil, nil, errors.NewNotFoundError("Shared agent not found")
 	}
+	if err := h.checkResolvedOwnAgentScope(ctx, c, customAgent, effectiveTenantID, request.AgentID, request.AgentEnabled); err != nil {
+		return nil, nil, err
+	}
 
 	// Merge @mentioned items into knowledge_base_ids and knowledge_ids
 	kbIDs, knowledgeIDs := mergeKnowledgeTargets(request.KnowledgeBaseIDs, request.KnowledgeIDs, request.MentionedItems)
@@ -718,6 +721,66 @@ func (h *Handler) resolveAgent(
 	return nil, 0, false
 }
 
+// checkOwnAgentScope enforces Enterprise WeChat department/member visibility restrictions
+// when an own-workspace Agent (custom or built-in, effectiveTenantID == 0) is resolved.
+func (h *Handler) checkOwnAgentScope(
+	ctx context.Context,
+	c *gin.Context,
+	agent *types.CustomAgent,
+	effectiveTenantID uint64,
+) error {
+	if h == nil || h.resourceAccess == nil || agent == nil || effectiveTenantID != 0 {
+		return nil
+	}
+	tenantID := uint64(0)
+	if c != nil {
+		tenantID = c.GetUint64(types.TenantIDContextKey.String())
+	}
+	if tenantID == 0 {
+		tenantID, _ = types.TenantIDFromContext(ctx)
+	}
+	callerID, _ := types.UserIDFromContext(ctx)
+	if callerID == "" && c != nil {
+		if v, ok := c.Get(types.UserIDContextKey.String()); ok {
+			callerID, _ = v.(string)
+		}
+	}
+	callerRole := types.TenantRoleFromContext(ctx)
+	allowed, err := h.resourceAccess.CanAccessAgent(ctx, tenantID, callerID, callerRole, agent)
+	if err != nil {
+		return errors.NewInternalServerError("校验智能体使用范围失败")
+	}
+	if !allowed {
+		return errors.NewForbiddenError("当前账号不在该智能体的可用范围内")
+	}
+	return nil
+}
+
+// checkResolvedOwnAgentScope checks checkOwnAgentScope on a resolved own-workspace agent,
+// and also guards the omitted-agent_id default quick-answer fallback against bypassing
+// a restricted builtin-quick-answer configuration.
+func (h *Handler) checkResolvedOwnAgentScope(
+	ctx context.Context,
+	c *gin.Context,
+	agent *types.CustomAgent,
+	effectiveTenantID uint64,
+	requestedAgentID string,
+	agentEnabled bool,
+) error {
+	if h == nil || h.resourceAccess == nil {
+		return nil
+	}
+	if agent != nil {
+		return h.checkOwnAgentScope(ctx, c, agent, effectiveTenantID)
+	}
+	if strings.TrimSpace(requestedAgentID) == "" && !agentEnabled && h.customAgentService != nil {
+		if builtinQA, err := h.customAgentService.GetAgentByID(ctx, types.BuiltinQuickAnswerID); err == nil && builtinQA != nil {
+			return h.checkOwnAgentScope(ctx, c, builtinQA, 0)
+		}
+	}
+	return nil
+}
+
 // mergeKnowledgeTargets merges request KB/knowledge IDs with @mentioned items into deduplicated slices.
 func mergeKnowledgeTargets(requestKBIDs []string, requestKnowledgeIDs []string, mentionedItems []MentionedItemRequest) (kbIDs []string, knowledgeIDs []string) {
 	kbIDSet := make(map[string]bool)
@@ -801,6 +864,8 @@ func (h *Handler) setupSSEStream(reqCtx *qaRequestContext, generateTitle bool, m
 				reqCtx.effectiveTenantID,
 			)
 		}
+	} else if reqCtx.effectiveTenantID == 0 && reqCtx.customAgent != nil {
+		baseCtx = access.WithAuthorizedOwnAgentSelectedKBs(baseCtx, reqCtx.customAgent)
 	}
 	// The session's sandbox stays bound to the session owner even when the
 	// borrowed tenant above drives everything else, because DeleteSession tears

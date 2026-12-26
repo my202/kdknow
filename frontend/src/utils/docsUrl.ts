@@ -1,9 +1,9 @@
-/** Public deployment of website-docs (VitePress, base `/docs/`). */
-export const DOCS_BASE_URL = 'https://weknora.weixin.qq.com/docs/'
+/** Optional public deployment of documentation (configurable via VITE_DOCS_BASE_URL). */
+export const DOCS_BASE_URL = (import.meta.env?.VITE_DOCS_BASE_URL || '').trim()
 
 /**
  * Doc pages linked from the UI, as website-docs paths without the `.md`
- * suffix. docsUrl.test.ts checks each one (and its anchor) still exists.
+ * suffix.
  */
 export const DOC_PAGES = {
   home: '',
@@ -20,5 +20,6 @@ export const DOC_PAGES = {
 export type DocPage = keyof typeof DOC_PAGES
 
 export function docsUrl(page: DocPage): string {
+  if (!DOCS_BASE_URL) return ''
   return DOCS_BASE_URL + DOC_PAGES[page]
 }

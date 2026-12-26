@@ -127,6 +127,9 @@ type CustomAgent struct {
 	// 让前端列表卡片区分「我创建」与「同空间其他成员创建」。不落库，内建 agent / 老数据
 	// 仍可能为空。
 	CreatorName string `yaml:"-" json:"creator_name,omitempty" gorm:"-" extensions:"x-agent"`
+
+	// ScopeMode 标识该智能体的企微部门/人员可见范围模式（all 或 restricted），由列表/详情层回填，不落 custom_agents 表。
+	ScopeMode ResourceScopeMode `yaml:"-" json:"scope_mode,omitempty" gorm:"-"`
 }
 
 // maxAgentAvatarLength mirrors the custom_agents.avatar column limit

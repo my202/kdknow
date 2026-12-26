@@ -188,6 +188,9 @@ func (h *Handler) buildResumeRequest(
 	if customAgent == nil {
 		return nil, state, fmt.Errorf("agent %s is no longer available", req.AgentID)
 	}
+	if err := h.checkOwnAgentScope(ctx, c, customAgent, effectiveTenantID); err != nil {
+		return nil, state, err
+	}
 	if types.RunsInSharedKBWorkspace(customAgent) {
 		// The saved tenant is the KB's execution workspace, not an agent
 		// share. Resolve the local built-in again and recheck the current

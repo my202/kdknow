@@ -252,6 +252,12 @@
                         <t-icon name="share" size="14px" />
                       </div>
                     </t-tooltip>
+                    <t-tooltip v-if="(kb as any).scope_mode === 'restricted'"
+                      :content="$t('wecom.scope.badgeRestricted')" placement="top">
+                      <div class="feature-badge scope-restricted">
+                        <t-icon name="user-safety" size="14px" />
+                      </div>
+                    </t-tooltip>
                   </div>
                 </div>
                 <div v-if="!authStore.isLiteMode && showKbOriginBadge(kb)" class="bottom-right">
@@ -483,6 +489,12 @@
                       :content="$t('knowledgeList.sharedToOrgs', { count: kb.share_count ?? 0 })" placement="top">
                       <div class="feature-badge shared">
                         <t-icon name="share" size="14px" />
+                      </div>
+                    </t-tooltip>
+                    <t-tooltip v-if="(kb as any).scope_mode === 'restricted'"
+                      :content="$t('wecom.scope.badgeRestricted')" placement="top">
+                      <div class="feature-badge scope-restricted">
+                        <t-icon name="user-safety" size="14px" />
                       </div>
                     </t-tooltip>
                   </div>

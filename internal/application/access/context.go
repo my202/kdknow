@@ -33,6 +33,18 @@ func WithSharedAgent(ctx context.Context, agent *types.CustomAgent) context.Cont
 	return types.WithExecutionTenant(ctx, agent.TenantID)
 }
 
+// WithAuthorizedOwnAgentSelectedKBs grants read-only viewer access to the
+// explicit KnowledgeBases list of an already-authorized same-workspace Agent
+// ONLY when agent.Config.KBSelectionMode == "selected" (never when "all", so
+// agents configured with "all" still respect per-user KB visibility scopes).
+func WithAuthorizedOwnAgentSelectedKBs(ctx context.Context, agent *types.CustomAgent) context.Context {
+	if agent == nil || agent.Config.KBSelectionMode != "selected" || len(agent.Config.KnowledgeBases) == 0 {
+		return ctx
+	}
+	grant := agentGrant{caller: types.CallerFromContext(ctx), scope: types.NewSharedAgentKBScope(agent)}
+	return context.WithValue(ctx, types.SharedAgentGrantContextKey, grant)
+}
+
 // HasKBGrant checks only previously resolved resource access. It never infers
 // ownership from the execution tenant, and always reapplies API-key scope.
 func HasKBGrant(ctx context.Context, kbID string, tenantID uint64, required types.OrgMemberRole) bool {
@@ -83,8 +95,19 @@ func (p *KBPermissions) Check(kbID string, ownerTenantID uint64, required types.
 	if err := types.AuthorizeTenantAPIKeyKnowledgeBases(p.ctx, kbID); err != nil {
 		return false, err
 	}
-	if (p.caller.TenantID == ownerTenantID && required == types.OrgRoleViewer) ||
-		HasKBGrant(p.ctx, kbID, ownerTenantID, required) {
+	if HasKBGrant(p.ctx, kbID, ownerTenantID, required) {
+		return true, nil
+	}
+	if p.caller.TenantID == ownerTenantID && required == types.OrgRoleViewer {
+		if checker := getSameTenantKBScopeChecker(); checker != nil {
+			return checker.CanAccessKnowledgeBaseID(
+				p.ctx,
+				p.caller.TenantID,
+				p.caller.UserID,
+				p.caller.Role,
+				kbID,
+			)
+		}
 		return true, nil
 	}
 	if p.caller.TenantID == 0 || p.caller.TenantID == ownerTenantID {

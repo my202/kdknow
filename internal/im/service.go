@@ -332,6 +332,7 @@ type Service struct {
 	documentReader  interfaces.DocumentReader
 	storageResolver interfaces.StorageBackendResolver
 	resourceCatalog interfaces.ResourceCatalog
+	resourceAccess  interfaces.ResourceAccessService
 
 	// cmdRegistry holds all registered slash-commands.
 	cmdRegistry *CommandRegistry
@@ -530,7 +531,7 @@ func (s *Service) buildIMMCPAuthNotice(ctx context.Context, services []imMCPAuth
 		if authURL != "" {
 			lines = append(lines, fmt.Sprintf("• %s：%s", name, authURL))
 		} else {
-			lines = append(lines, fmt.Sprintf("• %s（请在 WeKnora 管理后台完成 OAuth 授权）", name))
+			lines = append(lines, fmt.Sprintf("• %s（请在 KDKnow 管理后台完成 OAuth 授权）", name))
 		}
 	}
 
@@ -951,6 +952,11 @@ func (s *Service) RegisterAdapterFactory(platform string, factory AdapterFactory
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.adapterFactories[platform] = factory
+}
+
+// SetResourceAccessService wires Enterprise WeChat department/member scope enforcement for WeCom IM channels.
+func (s *Service) SetResourceAccessService(svc interfaces.ResourceAccessService) {
+	s.resourceAccess = svc
 }
 
 // Stop gracefully shuts down the service, stopping all channels and background goroutines.
@@ -1813,6 +1819,18 @@ func (s *Service) HandleMessage(ctx context.Context, msg *IncomingMessage, chann
 			logger.Warnf(ctx, "[IM] Failed to get agent %s: %v, using default", agentID, err)
 		} else {
 			customAgent = agent
+		}
+	}
+	if customAgent != nil && s.resourceAccess != nil && channel.Platform == string(PlatformWeCom) && msg != nil && strings.TrimSpace(msg.UserID) != "" {
+		allowed, scopeErr := s.resourceAccess.CanWeComSenderAccessAgent(sessionCtx, tenantID, msg.UserID, customAgent)
+		if scopeErr != nil {
+			logger.Warnf(ctx, "[IM] Failed to verify WeCom sender %s access to agent %s: %v", msg.UserID, customAgent.ID, scopeErr)
+		} else if !allowed {
+			_ = adapter.SendReply(ctx, msg, &ReplyMessage{
+				Content: "抱歉，您当前所在的部门或账号未开通该智能体的使用权限，如需使用请联系管理员配置。",
+				IsFinal: true,
+			})
+			return nil
 		}
 	}
 

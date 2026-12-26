@@ -193,6 +193,7 @@ export interface KnowledgeBaseInfo {
   // creator_name 由后端 list 接口批量回填（username 优先，退化到 email），
   // 仅用于列表卡片来源徽章；缺失代表无法解析（已删除 / 老数据）。
   creator_name?: string
+  scope_mode?: 'all' | 'restricted'
   created_at: string
   updated_at: string
   document_count?: number
@@ -271,6 +272,7 @@ export interface AuthConfigResponse {
   success: boolean
   registration_mode: 'self_serve' | 'invite_register' | 'invite_only' | string
   complex_password_enabled: boolean
+  password_login_enabled?: boolean
 }
 
 export async function getAuthConfig(): Promise<AuthConfigResponse> {
@@ -278,7 +280,44 @@ export async function getAuthConfig(): Promise<AuthConfigResponse> {
     const response = await get('/api/v1/auth/config')
     return response as unknown as AuthConfigResponse
   } catch {
-    return { success: false, registration_mode: '', complex_password_enabled: false }
+    return { success: false, registration_mode: '', complexPasswordEnabled: false, complex_password_enabled: false, password_login_enabled: true } as AuthConfigResponse
+  }
+}
+
+export interface WeComPublicAuthConfigResponse {
+  success: boolean
+  enabled: boolean
+  password_login_enabled: boolean
+  corp_id?: string
+  agent_id?: string
+  redirect_uri?: string
+  state?: string
+  message?: string
+}
+
+export async function getWeComAuthConfig(): Promise<WeComPublicAuthConfigResponse> {
+  try {
+    const response = await get('/api/v1/auth/wecom/config')
+    return response as unknown as WeComPublicAuthConfigResponse
+  } catch (error: any) {
+    return {
+      success: false,
+      enabled: false,
+      password_login_enabled: true,
+      message: error?.message || '',
+    }
+  }
+}
+
+export async function loginWithWeCom(data: { code: string; state: string }): Promise<LoginResponse> {
+  try {
+    const response = await post('/api/v1/auth/wecom/login', data)
+    return response as unknown as LoginResponse
+  } catch (error: any) {
+    return {
+      success: false,
+      message: error?.message || t('error.auth.loginFailed'),
+    }
   }
 }
 

@@ -56,6 +56,19 @@ func RegisterCustomAgentRoutes(r *gin.RouterGroup, agentHandler *handler.CustomA
 		apiKeyReadAgents(apiKeyManageAgents(apiKeyChat(apiKeyFullAccess()))), g.Viewer(), agentHandler.GetSuggestedQuestions)
 }
 
+// RegisterResourceScopeRoutes registers Enterprise WeChat department/member visibility scope endpoints
+// for all Agents (both custom and built-in) and all Knowledge Bases.
+func RegisterResourceScopeRoutes(r *gin.RouterGroup, scopeHandler *handler.ResourceScopeHandler, g *rbacGuards) {
+	if scopeHandler == nil {
+		return
+	}
+	r.GET("/agents/:id/access-scope", g.OwnedAgentOrAdmin(), scopeHandler.GetAgentScope)
+	r.PUT("/agents/:id/access-scope", g.OwnedAgentOrAdmin(), scopeHandler.UpdateAgentScope)
+
+	r.GET("/knowledge-bases/:id/access-scope", g.OwnedKBOrAdmin(), scopeHandler.GetKBScope)
+	r.PUT("/knowledge-bases/:id/access-scope", g.OwnedKBOrAdmin(), scopeHandler.UpdateKBScope)
+}
+
 // RegisterUserFavoriteRoutes wires the per-user starred-resource endpoints.
 //
 // Authorization: the handler always derives (user_id, tenant_id) from the

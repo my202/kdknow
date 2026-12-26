@@ -1834,6 +1834,19 @@
         </div>
       </div>
 
+      <!-- 使用范围（企业微信部门 / 成员可见性，支持内置智能体与自定义智能体） -->
+      <div v-if="!authStore.isLiteMode" v-show="currentSection === 'accessScope'" class="section">
+        <WeComScopePicker
+          ref="agentScopePickerRef"
+          resource-type="agent"
+          :resource-id="editorMode === 'edit' ? (editorAgent?.id || formData.id || '') : (savedAgent?.id || '')"
+          :readonly="props.readOnly"
+          :active="visible && currentSection === 'accessScope'"
+          v-model:draft-mode="draftAgentScopeMode"
+          v-model:draft-targets="draftAgentScopeTargets"
+        />
+      </div>
+
       <!-- 共享管理（仅编辑模式且非内置智能体） -->
       <div v-if="editorMode === 'edit' && editorAgent?.id && !editorAgent?.is_builtin"
         v-show="currentSection === 'share'" class="section">
@@ -1904,6 +1917,12 @@ import { useModalShell } from '@/composables/useModalShell'
 import { useAssistantPageContext } from '@/composables/useAssistantPageContext'
 import SettingsModalShell from '@/components/SettingsModalShell.vue'
 import AssistantActionButton from '@/components/assistant/AssistantActionButton.vue'
+import WeComScopePicker from '@/components/WeComScopePicker.vue'
+import {
+  updateAgentAccessScope,
+  type ResourceScopeMode,
+  type ResourceScopeTargetView,
+} from '@/api/wecom'
 import {
   createAgent,
   updateAgent,
@@ -2337,6 +2356,9 @@ function openSkillSettings() {
 }
 
 const showSkillProgress = ref(false)
+const agentScopePickerRef = ref<InstanceType<typeof WeComScopePicker> | null>(null)
+const draftAgentScopeMode = ref<ResourceScopeMode>('all')
+const draftAgentScopeTargets = ref<ResourceScopeTargetView[]>([])
 const skillProgressRecord = ref<SandboxConfigRecord | null>(null)
 const skillProgressId = ref('')
 const skillProgressTitle = ref('')
@@ -2867,6 +2889,10 @@ const navItems = computed(() => {
     items.push({ key: 'mcp', icon: 'server', label: t('agentEditor.mcp.label') });
     items.push({ key: 'skills', icon: SKILL_ICON, label: t('agent.editor.skillsConfig') });
   }
+  // 使用范围（企业微信部门 / 具体成员：对内置智能体与自定义智能体统一开放）
+  if (!authStore.isLiteMode) {
+    items.push({ key: 'accessScope', icon: 'user-safety', label: t('wecom.scope.navLabelAgent') });
+  }
   // 发布（仅编辑模式）
   if (editorMode.value === 'edit' && editorAgent.value?.id && !editorAgent.value?.is_builtin && !authStore.isLiteMode) {
     items.push({ key: 'share', icon: 'share', label: t('knowledgeEditor.sidebar.share') });
@@ -2898,7 +2924,7 @@ const navGroups = computed(() => {
     {
       key: 'integration',
       label: t('agentEditor.navGroups.integration'),
-      items: pickItems(['share']),
+      items: pickItems(['accessScope', 'share']),
     },
   ].filter((group) => group.items.length > 0);
 });
@@ -3735,6 +3761,8 @@ watch(() => props.visible, async (val) => {
       void loadAgentIntegrationCounts(agentData.id);
     } else {
       // 创建新智能体，使用系统默认值
+      draftAgentScopeMode.value = 'all';
+      draftAgentScopeTargets.value = [];
       storedToolNames.value = [];
       keepAllowedToolsUnset.value = false;
       const newFormData = JSON.parse(JSON.stringify(defaultFormData));
@@ -5139,6 +5167,15 @@ const handleSave = async () => {
       }
       savedAgent.value = created;
       formData.value.id = created.id;
+      if (draftAgentScopeMode.value === 'restricted') {
+        await updateAgentAccessScope(created.id, {
+          scope_mode: 'restricted',
+          targets: draftAgentScopeTargets.value.map((item) => ({
+            target_type: item.target_type,
+            target_id: item.target_id,
+          })),
+        });
+      }
       // 后端可能改写了工具列表（旧名称映射、移除由其他设置控制的工具），与之同步，
       // 避免再次保存时重复提示。
       if (Array.isArray(created.config?.allowed_tools)) {
@@ -5154,6 +5191,9 @@ const handleSave = async () => {
       notifyAllowedToolsWarnings(result?.allowed_tools_warnings);
       emit('success', created);
     } else {
+      if (agentScopePickerRef.value?.isDirty) {
+        await agentScopePickerRef.value.saveScope(true);
+      }
       const updated: any = await updateAgent(formData.value.id, payload);
       MessagePlugin.success(t('agent.messages.updated'));
       emit('success');

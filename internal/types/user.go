@@ -117,6 +117,9 @@ type User struct {
 	PasswordHash string `json:"-"          gorm:"type:varchar(255);not null"`
 	// Avatar URL of the user
 	Avatar string `json:"avatar"     gorm:"type:varchar(500)"`
+	// Enterprise WeChat (WeCom) bound member userid and corpid (nullable)
+	WeComUserID *string `json:"wecom_user_id,omitempty" gorm:"column:wecom_user_id;type:varchar(128)"`
+	WeComCorpID *string `json:"wecom_corp_id,omitempty" gorm:"column:wecom_corp_id;type:varchar(64)"`
 	// Workspace ID that the user belongs to
 	TenantID uint64 `json:"tenant_id"  gorm:"index"`
 	// Whether the user is active
@@ -288,6 +291,7 @@ type UserInfo struct {
 	Username            string          `json:"username" extensions:"x-agent"`
 	Email               string          `json:"email" extensions:"x-agent"`
 	Avatar              string          `json:"avatar"`
+	WeComUserID         *string         `json:"wecom_user_id,omitempty"`
 	TenantID            uint64          `json:"tenant_id" extensions:"x-agent"`
 	IsActive            bool            `json:"is_active" extensions:"x-agent"`
 	CanAccessAllTenants bool            `json:"can_access_all_tenants"`
@@ -304,6 +308,7 @@ func (u *User) ToUserInfo() *UserInfo {
 		Username:            u.Username,
 		Email:               u.Email,
 		Avatar:              u.Avatar,
+		WeComUserID:         u.WeComUserID,
 		TenantID:            u.TenantID,
 		IsActive:            u.IsActive,
 		CanAccessAllTenants: u.CanAccessAllTenants,

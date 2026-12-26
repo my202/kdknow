@@ -85,6 +85,8 @@ type Handler struct {
 	hostModes HostApprovalModes
 	// sessionSecrets stores write-only secrets for MCP dynamic headers.
 	sessionSecrets *service.SessionSecretService
+	// resourceAccess enforces Enterprise WeChat department/member visibility scopes on Agents.
+	resourceAccess interfaces.ResourceAccessService
 }
 
 // NewHandler creates a new instance of Handler with all necessary dependencies
@@ -169,6 +171,11 @@ func NewHandler(
 		h.rewindService = rewindService
 	}
 	return h
+}
+
+// SetResourceAccessService wires Enterprise WeChat department/member scope enforcement for session/QA agent resolution.
+func (h *Handler) SetResourceAccessService(svc interfaces.ResourceAccessService) {
+	h.resourceAccess = svc
 }
 
 // CreateSession godoc

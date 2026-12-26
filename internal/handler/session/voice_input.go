@@ -83,6 +83,10 @@ func (h *Handler) TranscribeVoiceInput(c *gin.Context) {
 		_ = c.Error(apperrors.NewNotFoundError("Agent not found"))
 		return
 	}
+	if err := h.checkOwnAgentScope(ctx, c, agent, resourceTenantID); err != nil {
+		_ = c.Error(err)
+		return
+	}
 	if !agent.Config.AudioUploadEnabled || agent.Config.ASRModelID == "" {
 		_ = c.Error(apperrors.NewBadRequestError(
 			"voice input is not enabled or no ASR model is configured for this agent"))

@@ -37,6 +37,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/agent/hitl"
 	"github.com/Tencent/WeKnora/internal/agent/operations"
 	"github.com/Tencent/WeKnora/internal/agent/tools"
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	dorisRepo "github.com/Tencent/WeKnora/internal/application/repository/retriever/doris"
 	elasticsearchRepoV7 "github.com/Tencent/WeKnora/internal/application/repository/retriever/elasticsearch/v7"
@@ -219,6 +220,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewTaskPendingOpsRepository))
 	must(container.Provide(repository.NewTaskDeadLetterRepository))
 	must(container.Provide(repository.NewSandboxAllocationRepository))
+	must(container.Provide(repository.NewWeComRepository))
+	must(container.Provide(repository.NewResourceScopeRepository))
 
 	// MCP manager for managing MCP client connections
 	logger.Debugf(ctx, "[Container] Registering MCP manager...")
@@ -297,6 +300,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewEvaluationService))
 	must(container.Provide(service.NewUserService))
 	must(container.Provide(service.NewSystemSettingService))
+	must(container.Provide(service.NewWeComService))
+	must(container.Provide(service.NewResourceAccessService))
 	must(container.Provide(service.NewModelCatalogService))
 	must(container.Provide(func(
 		repo repository.TenantSandboxConfigRepository,
@@ -729,6 +734,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewEvaluationHandler))
 	must(container.Provide(handler.NewInitializationHandler))
 	must(container.Provide(handler.NewAuthHandler))
+	must(container.Provide(handler.NewWeComAdminHandler))
+	must(container.Provide(handler.NewResourceScopeHandler))
 	must(container.Provide(service.NewDocumentProgressService))
 	must(container.Provide(handler.NewSystemHandler))
 	// Dig resolves exact types; adapt the registered service to the handler's
@@ -835,6 +842,39 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewEmbedChannelHandler))
 	must(container.Provide(handler.NewMCPEndpointHandler))
 	must(container.Provide(handler.NewWeKnoraCloudHandler))
+	must(container.Invoke(func(
+		wecomSvc interfaces.WeComService,
+		resourceAccessSvc interfaces.ResourceAccessService,
+		authHandler *handler.AuthHandler,
+		agentHandler *handler.CustomAgentHandler,
+		sessionHandler *session.Handler,
+		kbSvc interfaces.KnowledgeBaseService,
+		imSvc *imPkg.Service,
+		collab *service.AgentCollaboration,
+		cleaner interfaces.ResourceCleaner,
+	) {
+		authHandler.SetWeComService(wecomSvc)
+		agentHandler.SetResourceAccessService(resourceAccessSvc)
+		sessionHandler.SetResourceAccessService(resourceAccessSvc)
+		if kbSetter, ok := kbSvc.(interface {
+			SetResourceAccessService(interfaces.ResourceAccessService)
+		}); ok {
+			kbSetter.SetResourceAccessService(resourceAccessSvc)
+		}
+		if imSvc != nil {
+			imSvc.SetResourceAccessService(resourceAccessSvc)
+		}
+		if collab != nil {
+			collab.SetResourceAccessService(resourceAccessSvc)
+		}
+		access.RegisterSameTenantKBScopeChecker(resourceAccessSvc)
+		if stopper, ok := wecomSvc.(interface{ Stop() }); ok && cleaner != nil {
+			cleaner.RegisterWithName("WeComService", func() error {
+				stopper.Stop()
+				return nil
+			})
+		}
+	}))
 	logger.Debugf(ctx, "[Container] HTTP handlers registered")
 
 	// Wire the chat package's local image resolver so multimodal chat can read
@@ -1190,6 +1230,19 @@ func initDatabase(cfg *config.Config) (*gorm.DB, error) {
 		}
 	} else {
 		logger.Infof(context.Background(), "Auto-migration is disabled (AUTO_MIGRATE=false)")
+	}
+
+	// Ensure KDKnow custom WeCom & resource scope tables/columns exist idempotently.
+	// Decoupled from golang-migrate sequential files so upstream WeKnora migrations
+	// never collide on version numbers during future merges.
+	if !strings.EqualFold(strings.TrimSpace(os.Getenv("KDKNOW_SKIP_SCHEMA_INIT")), "true") {
+		if err := database.EnsureKDKnowSchema(context.Background(), db); err != nil {
+			if !strings.EqualFold(strings.TrimSpace(os.Getenv("ALLOW_MIGRATION_FAILURE")), "true") {
+				_ = database.CloseDB(db)
+				return nil, fmt.Errorf("KDKnow custom schema initialization failed: %w", err)
+			}
+			logger.Warnf(context.Background(), "KDKnow schema initialization failed (ALLOW_MIGRATION_FAILURE=true): %v", err)
+		}
 	}
 
 	// Configure PostgreSQL connection pool parameters (SQLite write/read pools

@@ -37,9 +37,10 @@ type AgentCollaboration struct {
 	tenants       interfaces.TenantService
 	sessions      interfaces.SessionService
 	broker        *hitl.Broker
-	gate          approval.BuiltinApproval
-	streams       interfaces.StreamManager
-	ParentSteer   func(context.Context, *types.Session, *types.Message) types.SteerSink
+	gate           approval.BuiltinApproval
+	streams        interfaces.StreamManager
+	resourceAccess interfaces.ResourceAccessService
+	ParentSteer    func(context.Context, *types.Session, *types.Message) types.SteerSink
 	ParentEvents  func(context.Context, *types.Session, *types.Message, *event.EventBus) func(context.Context) error
 	ChildEvents   func(context.Context, *types.Session, *types.Message, *event.EventBus) func(context.Context) error
 }
@@ -77,6 +78,11 @@ func (s *AgentCollaboration) Bind(sessions interfaces.SessionService) {
 	}); ok {
 		owner.SetDeletedSessionsHook(s.forgetSessions)
 	}
+}
+
+// SetResourceAccessService wires Enterprise WeChat department/member scope enforcement for delegated sub-agents.
+func (s *AgentCollaboration) SetResourceAccessService(svc interfaces.ResourceAccessService) {
+	s.resourceAccess = svc
 }
 
 // forgetSessions stops collaborations of deleted conversations, soft-deletes
@@ -246,6 +252,17 @@ func (s *AgentCollaboration) resolveDelegated(
 		id == types.BuiltinWikiFixerID ||
 		id == types.BuiltinSkillInstallerID {
 		return "", errors.New("only same-workspace reasoning agents without management privileges may be delegated")
+	}
+	if s.resourceAccess != nil {
+		callerID, _ := types.UserIDFromContext(ctx)
+		callerRole := types.TenantRoleFromContext(ctx)
+		allowed, accessErr := s.resourceAccess.CanAccessAgent(ctx, tenant, callerID, callerRole, a)
+		if accessErr != nil {
+			return "", accessErr
+		}
+		if !allowed {
+			return "", errors.New("current user is not authorized to use this delegated agent")
+		}
 	}
 	saved := delegatedConfig{Agent: *a, Access: level, AssistantParent: assistantParent}
 	saved.captureExecution(ctx)

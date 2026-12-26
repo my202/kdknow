@@ -49,8 +49,9 @@ type CustomAgentHandler struct {
 	webSearchProviders interfaces.WebSearchProviderRepository
 	// asrModels validates an agent's speech-recognition selection. Optional in
 	// the same way as sandboxConfigs.
-	asrModels asrModelLookup
-	desktop   bool
+	asrModels      asrModelLookup
+	desktop        bool
+	resourceAccess interfaces.ResourceAccessService
 }
 
 // NewCustomAgentHandler creates a new custom agent handler instance
@@ -76,6 +77,28 @@ func NewCustomAgentHandler(
 		asrModels:          models,
 		desktop:            host.Desktop,
 	}
+}
+
+// SetResourceAccessService wires Enterprise WeChat department/member scope enforcement for all Agents.
+func (h *CustomAgentHandler) SetResourceAccessService(svc interfaces.ResourceAccessService) {
+	h.resourceAccess = svc
+}
+
+func (h *CustomAgentHandler) ensureAgentAccessible(ctx context.Context, agent *types.CustomAgent) error {
+	if h.resourceAccess == nil || agent == nil {
+		return nil
+	}
+	tenantID, _ := types.TenantIDFromContext(ctx)
+	callerID, _ := types.UserIDFromContext(ctx)
+	callerRole := types.TenantRoleFromContext(ctx)
+	allowed, err := h.resourceAccess.CanAccessAgent(ctx, tenantID, callerID, callerRole, agent)
+	if err != nil {
+		return errors.NewInternalServerError("校验智能体使用范围失败")
+	}
+	if !allowed {
+		return errors.NewForbiddenError("当前账号不在该智能体的可用范围内")
+	}
+	return nil
 }
 
 // CreateAgentRequest defines the request body for creating an agent
@@ -369,6 +392,11 @@ func (h *CustomAgentHandler) GetAgent(c *gin.Context) {
 		return
 	}
 
+	if err := h.ensureAgentAccessible(ctx, agent); err != nil {
+		_ = c.Error(err)
+		return
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data":    agent,
@@ -402,6 +430,19 @@ func (h *CustomAgentHandler) ListAgents(c *gin.Context) {
 		// is already logged above.
 		_ = c.Error(errors.NewInternalServerError("Failed to list agents"))
 		return
+	}
+
+	if h.resourceAccess != nil {
+		tenantID, _ := types.TenantIDFromContext(ctx)
+		callerID, _ := types.UserIDFromContext(ctx)
+		callerRole := types.TenantRoleFromContext(ctx)
+		filtered, fErr := h.resourceAccess.FilterAccessibleAgents(ctx, tenantID, callerID, callerRole, agents)
+		if fErr != nil {
+			logger.ErrorWithFields(ctx, fErr, nil)
+			_ = c.Error(errors.NewInternalServerError("Failed to filter accessible agents"))
+			return
+		}
+		agents = filtered
 	}
 
 	// Optional creator filter — see the matching block in
@@ -887,6 +928,10 @@ func (h *CustomAgentHandler) CopyAgent(c *gin.Context) {
 		}
 		return
 	}
+	if err := h.ensureAgentAccessible(ctx, sourceAgent); err != nil {
+		_ = c.Error(err)
+		return
+	}
 	if err := authorizeAgentKnowledgeScope(ctx, sourceAgent.Config); err != nil {
 		_ = c.Error(err)
 		return
@@ -1048,6 +1093,16 @@ func (h *CustomAgentHandler) GetSuggestedQuestions(c *gin.Context) {
 
 	logger.Infof(ctx, "Getting suggested questions for agent %s, kbIDs: %v, tagScopes: %d, limit: %d",
 		secutils.SanitizeForLog(id), kbIDs, len(tagScopes), limit)
+
+	if h.resourceAccess != nil {
+		targetAgent, aErr := h.service.GetAgentByID(ctx, id)
+		if aErr == nil && targetAgent != nil {
+			if scopeErr := h.ensureAgentAccessible(ctx, targetAgent); scopeErr != nil {
+				_ = c.Error(scopeErr)
+				return
+			}
+		}
+	}
 
 	questions, err := h.service.GetSuggestedQuestions(ctx, id, kbIDs, knowledgeIDs, tagScopes, limit)
 	if err != nil {

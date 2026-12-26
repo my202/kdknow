@@ -254,6 +254,11 @@ func RegisterAuthRoutes(
 	r.GET("/auth/oidc/callback", handler.OIDCRedirectCallback)
 	// /auth/oidc/start：直连 302 跳转到 OIDC 提供方，供前端无法走 JS 拉取 URL 的场景直接发起登录
 	r.GET("/auth/oidc/start", handler.OIDCStart)
+	// 企业微信（WeCom）Web 扫码登录与工作台免登
+	r.GET("/auth/wecom/config", handler.GetWeComConfig)
+	r.POST("/auth/wecom/login", publicAuthRL, handler.WeComLogin)
+	r.GET("/auth/wecom/start", handler.WeComStart)
+	r.GET("/auth/wecom/callback", handler.WeComRedirectCallback)
 	r.POST("/auth/refresh", handler.RefreshToken)
 	r.GET("/auth/validate", handler.ValidateToken)
 	r.POST("/auth/logout", handler.Logout)
@@ -402,5 +407,35 @@ func RegisterSystemAdminRoutes(
 			g.apiKeyRoute(adminRoutes, http.MethodGet, "/audit-log",
 				apiKeyPlatform(types.APIKeyCapabilitySystemAuditRead), auditLogHandler.ListSystemAuditLog)
 		}
+	}
+}
+
+// RegisterWeComRoutes registers Enterprise WeChat admin configuration, contacts sync,
+// role-union rules (SystemAdmin), and contacts directory picker routes (Contributor+).
+func RegisterWeComRoutes(
+	r *gin.RouterGroup,
+	h *handler.WeComAdminHandler,
+	g *rbacGuards,
+) {
+	if h == nil {
+		return
+	}
+	wecomAdmin := r.Group("/system/admin/wecom", g.SystemAdmin())
+	{
+		wecomAdmin.GET("/settings", h.GetSettings)
+		wecomAdmin.PUT("/settings", h.UpdateSettings)
+		wecomAdmin.POST("/test-connection", h.TestConnection)
+		wecomAdmin.POST("/sync", h.TriggerSync)
+		wecomAdmin.GET("/sync-status", h.GetSyncStatus)
+		wecomAdmin.GET("/role-rules", h.ListRoleRules)
+		wecomAdmin.POST("/role-rules", h.SaveRoleRule)
+		wecomAdmin.DELETE("/role-rules/:rule_id", h.DeleteRoleRule)
+	}
+
+	// Workspace-scoped directory picker used when configuring Agent or Knowledge Base usage scopes
+	wecomPicker := r.Group("/wecom/contacts")
+	{
+		wecomPicker.GET("/tree", g.Contributor(), h.GetContactsTree)
+		wecomPicker.GET("/members", g.Contributor(), h.SearchContactsMembers)
 	}
 }

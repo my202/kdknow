@@ -25,6 +25,7 @@ type Config struct {
 	Auth            *AuthConfig            `yaml:"auth"             json:"auth"`
 	Audit           *AuditConfig           `yaml:"audit"            json:"audit"`
 	OIDCAuth        *OIDCAuthConfig        `yaml:"oidc_auth"        json:"oidc_auth"`
+	WeComAuth       *WeComAuthConfig       `yaml:"wecom_auth"       json:"wecom_auth"`
 	Models          []ModelConfig          `yaml:"models"           json:"models"`
 	VectorDatabase  *VectorDatabaseConfig  `yaml:"vector_database"  json:"vector_database"`
 	DocReader       *DocReaderConfig       `yaml:"docreader"        json:"docreader"`
@@ -404,6 +405,23 @@ type OIDCAuthConfig struct {
 	UserInfoMapping       *OIDCUserInfoMapping `yaml:"user_info_mapping"      json:"user_info_mapping"`
 }
 
+// WeComAuthConfig configures Enterprise WeChat (WeCom) QR code authentication and contacts sync.
+type WeComAuthConfig struct {
+	Enable               bool   `yaml:"enable"                 json:"enable"`
+	PasswordLoginEnabled *bool  `yaml:"password_login_enabled" json:"password_login_enabled"`
+	ForcePasswordLogin   bool   `yaml:"force_password_login"   json:"force_password_login"`
+	CorpID               string `yaml:"corp_id"                json:"corp_id"`
+	AgentID              string `yaml:"agent_id"               json:"agent_id"`
+	CorpSecret           string `yaml:"corp_secret"            json:"-"`
+	ContactsSecret       string `yaml:"contacts_secret"        json:"-"`
+	APIBaseURL           string `yaml:"api_base_url"           json:"api_base_url"`
+	DefaultEmailDomain   string `yaml:"default_email_domain"   json:"default_email_domain"`
+	AutoLinkByEmail      *bool  `yaml:"auto_link_by_email"     json:"auto_link_by_email"`
+	TargetTenantID       uint64 `yaml:"target_tenant_id"       json:"target_tenant_id"`
+	DefaultRole          string `yaml:"default_role"           json:"default_role"`
+	SyncIntervalMinutes  int    `yaml:"sync_interval_minutes"  json:"sync_interval_minutes"`
+}
+
 // PromptTemplateI18n holds localized name and description for a prompt template.
 type PromptTemplateI18n struct {
 	Name        string `yaml:"name"        json:"name"`
@@ -674,6 +692,7 @@ func LoadConfig() (*Config, error) {
 
 	// Validate configuration values
 	applyOIDCEnvOverrides(&cfg)
+	applyWeComEnvOverrides(&cfg)
 	applyAgentEnvOverrides(&cfg)
 	applyKnowledgeBaseEnvOverrides(&cfg)
 	applyNetworkEnvOverrides()
@@ -848,6 +867,69 @@ func applyOIDCEnvOverrides(cfg *Config) {
 	}
 	if cfg.OIDCAuth.DiscoveryURL == "" && cfg.OIDCAuth.IssuerURL != "" {
 		cfg.OIDCAuth.DiscoveryURL = strings.TrimRight(cfg.OIDCAuth.IssuerURL, "/") + "/.well-known/openid-configuration"
+	}
+}
+
+func applyWeComEnvOverrides(cfg *Config) {
+	if cfg.WeComAuth == nil {
+		cfg.WeComAuth = &WeComAuthConfig{}
+	}
+	if v := strings.TrimSpace(os.Getenv("WECOM_AUTH_ENABLE")); v != "" {
+		cfg.WeComAuth.Enable = strings.EqualFold(v, "true")
+	}
+	if v := strings.TrimSpace(os.Getenv("AUTH_PASSWORD_LOGIN_ENABLED")); v != "" {
+		b := strings.EqualFold(v, "true")
+		cfg.WeComAuth.PasswordLoginEnabled = &b
+	}
+	if v := strings.TrimSpace(os.Getenv("WEKNORA_FORCE_PASSWORD_LOGIN")); v != "" {
+		cfg.WeComAuth.ForcePasswordLogin = strings.EqualFold(v, "true")
+	}
+	if v := strings.TrimSpace(os.Getenv("WECOM_AUTH_CORP_ID")); v != "" {
+		cfg.WeComAuth.CorpID = v
+	}
+	if v := strings.TrimSpace(os.Getenv("WECOM_AUTH_AGENT_ID")); v != "" {
+		cfg.WeComAuth.AgentID = v
+	}
+	if v := strings.TrimSpace(os.Getenv("WECOM_AUTH_CORP_SECRET")); v != "" {
+		cfg.WeComAuth.CorpSecret = v
+	}
+	if v := strings.TrimSpace(os.Getenv("WECOM_AUTH_CONTACTS_SECRET")); v != "" {
+		cfg.WeComAuth.ContactsSecret = v
+	}
+	if v := strings.TrimSpace(os.Getenv("WECOM_AUTH_API_BASE_URL")); v != "" {
+		cfg.WeComAuth.APIBaseURL = v
+	}
+	if v := strings.TrimSpace(os.Getenv("WECOM_AUTH_DEFAULT_EMAIL_DOMAIN")); v != "" {
+		cfg.WeComAuth.DefaultEmailDomain = v
+	}
+	if v := strings.TrimSpace(os.Getenv("WECOM_AUTH_AUTO_LINK_BY_EMAIL")); v != "" {
+		b := strings.EqualFold(v, "true")
+		cfg.WeComAuth.AutoLinkByEmail = &b
+	}
+	if v := strings.TrimSpace(os.Getenv("WECOM_AUTH_TARGET_TENANT_ID")); v != "" {
+		if parsed, err := strconv.ParseUint(v, 10, 64); err == nil {
+			cfg.WeComAuth.TargetTenantID = parsed
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("WECOM_AUTH_DEFAULT_ROLE")); v != "" {
+		cfg.WeComAuth.DefaultRole = v
+	}
+	if v := strings.TrimSpace(os.Getenv("WECOM_AUTH_SYNC_INTERVAL_MINUTES")); v != "" {
+		if parsed, err := strconv.Atoi(v); err == nil && parsed > 0 {
+			cfg.WeComAuth.SyncIntervalMinutes = parsed
+		}
+	}
+	if cfg.WeComAuth.APIBaseURL == "" {
+		cfg.WeComAuth.APIBaseURL = "https://qyapi.weixin.qq.com"
+	}
+	if cfg.WeComAuth.DefaultEmailDomain == "" {
+		cfg.WeComAuth.DefaultEmailDomain = "wecom.local"
+	}
+	if cfg.WeComAuth.DefaultRole == "" {
+		cfg.WeComAuth.DefaultRole = "viewer"
+	}
+	if cfg.WeComAuth.SyncIntervalMinutes <= 0 {
+		cfg.WeComAuth.SyncIntervalMinutes = 15
 	}
 }
 

@@ -125,6 +125,11 @@ func (h *AuthHandler) LookupInvitationByToken(c *gin.Context) {
 func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 	ctx := c.Request.Context()
 
+	if !h.isPasswordLoginEnabled(ctx) {
+		_ = c.Error(apperrors.NewForbiddenError("账号密码登录与注册已关闭，请使用企业微信扫码登录"))
+		return
+	}
+
 	mode := h.resolveRegistrationMode(ctx)
 	if mode != config.AuthRegistrationModeSelfServe && mode != config.AuthRegistrationModeInviteRegister {
 		_ = c.Error(apperrors.NewForbiddenError("Registration is disabled"))

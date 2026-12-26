@@ -32,6 +32,7 @@ func SetLiteSetupToken(token string) { liteSetupToken = token }
 const (
 	oidcNonceCookieName   = "weknora_oidc_nonce"
 	oidcPKCECookieName    = "weknora_oidc_pkce"
+	wecomNonceCookieName  = "kdknow_wecom_nonce"
 	oidcNonceCookieMaxAge = 600
 )
 
@@ -48,6 +49,7 @@ type AuthHandler struct {
 	// fixtures — the share-link endpoints respond 503 rather than
 	// blocking the rest of the auth surface.
 	invitationSvc interfaces.TenantInvitationService
+	wecomSvc      interfaces.WeComService
 }
 
 // NewAuthHandler creates a new auth handler instance with the provided services
@@ -84,6 +86,18 @@ func NewAuthHandler(configInfo *config.Config,
 		systemSettingSvc: systemSettingSvc,
 		invitationSvc:    invitationSvc,
 	}
+}
+
+// SetWeComService attaches Enterprise WeChat login & password-login switch enforcement.
+func (h *AuthHandler) SetWeComService(wecomSvc interfaces.WeComService) {
+	h.wecomSvc = wecomSvc
+}
+
+func (h *AuthHandler) isPasswordLoginEnabled(ctx context.Context) bool {
+	if h.wecomSvc == nil {
+		return true
+	}
+	return h.wecomSvc.IsPasswordLoginEnabled(ctx)
 }
 
 // resolveRegistrationMode returns the currently active registration mode.
@@ -182,6 +196,12 @@ func (h *AuthHandler) Register(c *gin.Context) {
 
 	logger.Info(ctx, "Start user registration")
 
+	if !h.isPasswordLoginEnabled(ctx) {
+		logger.Warn(ctx, "Public registration rejected because password login is disabled")
+		_ = c.Error(errors.NewForbiddenError("账号密码登录与注册已关闭，请使用企业微信扫码登录"))
+		return
+	}
+
 	// Only self_serve permits registration without an invitation. Resolve
 	// each request so system-settings changes take effect immediately.
 	if h.resolveRegistrationMode(ctx) != config.AuthRegistrationModeSelfServe {
@@ -261,6 +281,12 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	logger.Info(ctx, "Start user login")
+
+	if !h.isPasswordLoginEnabled(ctx) {
+		logger.Warn(ctx, "Password login rejected because password login is disabled")
+		_ = c.Error(errors.NewForbiddenError("账号密码登录已关闭，请使用企业微信扫码登录"))
+		return
+	}
 
 	var req types.LoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -865,7 +891,200 @@ func (h *AuthHandler) GetAuthConfig(c *gin.Context) {
 		"success":                  true,
 		"registration_mode":        mode,
 		"complex_password_enabled": complexPasswordEnabled,
+		"password_login_enabled":   h.isPasswordLoginEnabled(c.Request.Context()),
 	})
+}
+
+func wecomCallbackURL(c *gin.Context, cfg *config.Config) string {
+	if base := frontendBaseURLFor(cfg); base != "" {
+		return base + "/api/v1/auth/wecom/callback"
+	}
+	scheme := "http"
+	if c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	return scheme + "://" + c.Request.Host + "/api/v1/auth/wecom/callback"
+}
+
+func generateWeComStateAndCookie(c *gin.Context, redirectURI string) (string, error) {
+	nonceBytes := make([]byte, 24)
+	if _, err := rand.Read(nonceBytes); err != nil {
+		return "", err
+	}
+	nonce := base64.RawURLEncoding.EncodeToString(nonceBytes)
+	state, err := secutils.SignOIDCState(&secutils.OIDCStatePayload{
+		Nonce:       nonce,
+		RedirectURI: redirectURI,
+	})
+	if err != nil {
+		return "", err
+	}
+	secure := c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https")
+	c.SetSameSite(http.SameSiteLaxMode)
+	c.SetCookie(wecomNonceCookieName, nonce, oidcNonceCookieMaxAge, "/", "", secure, true)
+	return state, nil
+}
+
+func verifyWeComStateAndClearCookie(c *gin.Context, rawState string) error {
+	payload, err := secutils.VerifyOIDCState(rawState)
+	if err != nil {
+		return err
+	}
+	cookie, cErr := c.Request.Cookie(wecomNonceCookieName)
+	c.SetCookie(wecomNonceCookieName, "", -1, "/", "", false, true)
+	if cErr != nil || cookie == nil || strings.TrimSpace(cookie.Value) == "" {
+		return errors.NewValidationError("登录状态校验失败（Nonce Cookie 缺失或已过期），请刷新二维码重试")
+	}
+	if subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(payload.Nonce)) != 1 {
+		return errors.NewValidationError("登录状态校验不匹配，请刷新二维码重试")
+	}
+	return nil
+}
+
+// GetWeComConfig returns Enterprise WeChat QR login availability and signed anti-CSRF state.
+func (h *AuthHandler) GetWeComConfig(c *gin.Context) {
+	ctx := c.Request.Context()
+	pwEnabled := h.isPasswordLoginEnabled(ctx)
+	if h.wecomSvc == nil {
+		c.JSON(http.StatusOK, &types.WeComPublicAuthConfigResponse{
+			Success:             true,
+			Enabled:             false,
+			PasswordLoginEnable: pwEnabled,
+		})
+		return
+	}
+	st, err := h.wecomSvc.GetRuntimeSettings(ctx)
+	if err != nil || st == nil || !st.Enabled || st.CorpID == "" || st.AgentID == "" || !st.HasCorpSecret {
+		c.JSON(http.StatusOK, &types.WeComPublicAuthConfigResponse{
+			Success:             true,
+			Enabled:             false,
+			PasswordLoginEnable: pwEnabled,
+		})
+		return
+	}
+	cbURL := wecomCallbackURL(c, h.configInfo)
+	if qRedirect := strings.TrimSpace(c.Query("redirect_uri")); qRedirect != "" {
+		cbURL = qRedirect
+	}
+	state, err := generateWeComStateAndCookie(c, cbURL)
+	if err != nil {
+		_ = c.Error(errors.NewInternalServerError("生成企业微信登录状态失败").WithDetails(err.Error()))
+		return
+	}
+	c.JSON(http.StatusOK, &types.WeComPublicAuthConfigResponse{
+		Success:             true,
+		Enabled:             true,
+		PasswordLoginEnable: pwEnabled,
+		CorpID:              st.CorpID,
+		AgentID:             st.AgentID,
+		RedirectURI:         cbURL,
+		State:               state,
+	})
+}
+
+// WeComLogin handles embedded QR panel callback {code, state} and returns local JWT tokens directly.
+func (h *AuthHandler) WeComLogin(c *gin.Context) {
+	ctx := c.Request.Context()
+	if h.wecomSvc == nil {
+		_ = c.Error(errors.NewForbiddenError("企业微信扫码登录未启用"))
+		return
+	}
+	var req types.WeComLoginRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		_ = c.Error(errors.NewValidationError("企业微信登录参数不完整").WithDetails(err.Error()))
+		return
+	}
+	if err := verifyWeComStateAndClearCookie(c, req.State); err != nil {
+		_ = c.Error(errors.NewUnauthorizedError(err.Error()))
+		return
+	}
+	resp, err := h.wecomSvc.AuthenticateCode(ctx, req.Code)
+	if err != nil {
+		_ = c.Error(errors.NewUnauthorizedError(err.Error()))
+		return
+	}
+	if !resp.Success {
+		_ = c.Error(errors.NewForbiddenError(resp.Message))
+		return
+	}
+	c.JSON(http.StatusOK, dto.NewAuthLoginResponse(&types.LoginResponse{
+		Success:      true,
+		Message:      resp.Message,
+		User:         resp.User,
+		ActiveTenant: resp.Tenant,
+		Memberships:  resp.Memberships,
+		Token:        resp.Token,
+		RefreshToken: resp.RefreshToken,
+	}))
+}
+
+// WeComStart redirects (302) directly to Enterprise WeChat SSO / OAuth login page.
+func (h *AuthHandler) WeComStart(c *gin.Context) {
+	ctx := c.Request.Context()
+	if h.wecomSvc == nil {
+		_ = c.Error(errors.NewForbiddenError("企业微信扫码登录未启用"))
+		return
+	}
+	st, err := h.wecomSvc.GetRuntimeSettings(ctx)
+	if err != nil || st == nil || !st.Enabled || st.CorpID == "" || st.AgentID == "" {
+		_ = c.Error(errors.NewForbiddenError("企业微信扫码登录未启用"))
+		return
+	}
+	cbURL := wecomCallbackURL(c, h.configInfo)
+	state, err := generateWeComStateAndCookie(c, cbURL)
+	if err != nil {
+		_ = c.Error(errors.NewInternalServerError("生成企业微信登录状态失败").WithDetails(err.Error()))
+		return
+	}
+	ua := strings.ToLower(c.GetHeader("User-Agent"))
+	var targetURL string
+	if strings.Contains(ua, "wxwork") {
+		targetURL = fmt.Sprintf(
+			"https://open.weixin.qq.com/connect/oauth2/authorize?appid=%s&redirect_uri=%s&response_type=code&scope=snsapi_base&agentid=%s&state=%s#wechat_redirect",
+			urlQueryEscape(st.CorpID), urlQueryEscape(cbURL), urlQueryEscape(st.AgentID), urlQueryEscape(state),
+		)
+	} else {
+		targetURL = fmt.Sprintf(
+			"https://login.work.weixin.qq.com/wwlogin/sso/login?login_type=CorpApp&appid=%s&agentid=%s&redirect_uri=%s&state=%s",
+			urlQueryEscape(st.CorpID), urlQueryEscape(st.AgentID), urlQueryEscape(cbURL), urlQueryEscape(state),
+		)
+	}
+	c.Redirect(http.StatusFound, targetURL)
+}
+
+// WeComRedirectCallback handles 302 redirects from Enterprise WeChat SSO / Workbench OAuth.
+func (h *AuthHandler) WeComRedirectCallback(c *gin.Context) {
+	ctx := c.Request.Context()
+	frontendRedirectURI := frontendBaseURLFor(h.configInfo) + "/"
+	if h.wecomSvc == nil {
+		c.Redirect(http.StatusFound, frontendRedirectURI+"#oidc_error="+urlQueryEscape("wecom_disabled"))
+		return
+	}
+	state := strings.TrimSpace(c.Query("state"))
+	if err := verifyWeComStateAndClearCookie(c, state); err != nil {
+		c.Redirect(http.StatusFound, frontendRedirectURI+"#oidc_error="+urlQueryEscape("invalid_state")+"&oidc_error_description="+urlQueryEscape(err.Error()))
+		return
+	}
+	code := strings.TrimSpace(c.Query("code"))
+	if code == "" {
+		c.Redirect(http.StatusFound, frontendRedirectURI+"#oidc_error="+urlQueryEscape("missing_code"))
+		return
+	}
+	resp, err := h.wecomSvc.AuthenticateCode(ctx, code)
+	if err != nil {
+		c.Redirect(http.StatusFound, frontendRedirectURI+"#oidc_error="+urlQueryEscape("login_failed")+"&oidc_error_description="+urlQueryEscape(err.Error()))
+		return
+	}
+	if !resp.Success {
+		c.Redirect(http.StatusFound, frontendRedirectURI+"#oidc_error="+urlQueryEscape("login_failed")+"&oidc_error_description="+urlQueryEscape(resp.Message))
+		return
+	}
+	payload, err := encodeOIDCCallbackPayload(resp)
+	if err != nil {
+		c.Redirect(http.StatusFound, frontendRedirectURI+"#oidc_error="+urlQueryEscape("payload_encode_failed"))
+		return
+	}
+	c.Redirect(http.StatusFound, frontendRedirectURI+"#oidc_result="+urlQueryEscape(payload))
 }
 
 // SwitchTenant godoc

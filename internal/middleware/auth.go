@@ -51,6 +51,10 @@ var noAuthAPI = map[string][]string{
 	"/api/v1/auth/oidc/url":           {"GET"},
 	"/api/v1/auth/oidc/start":         {"GET"},
 	"/api/v1/auth/oidc/callback":      {"GET"},
+	"/api/v1/auth/wecom/config":       {"GET"},
+	"/api/v1/auth/wecom/login":        {"POST"},
+	"/api/v1/auth/wecom/start":        {"GET"},
+	"/api/v1/auth/wecom/callback":     {"GET"},
 	// MCP OAuth provider redirect: the third-party authorization server
 	// redirects the browser here without a WeKnora bearer token. The request
 	// is authenticated by the opaque, single-use `state` parameter instead.
@@ -98,6 +102,8 @@ func isTenantOptionalAPI(path, method string) bool {
 	case path == "/api/v1/tenants" && method == http.MethodPost:
 		return true
 	case strings.HasPrefix(path, "/api/v1/me/invitations"):
+		return true
+	case strings.HasPrefix(path, "/api/v1/system/admin/wecom"):
 		return true
 	default:
 		return false

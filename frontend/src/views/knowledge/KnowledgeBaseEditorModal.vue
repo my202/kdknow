@@ -571,6 +571,18 @@
         <DataSourceSettings :kb-id="activeKbId" @count="dsCount = $event" />
       </div>
 
+      <!-- 可见范围（企业微信部门 / 具体成员） -->
+      <div v-if="!authStore.isLiteMode" v-show="currentSection === 'accessScope'" class="section">
+        <WeComScopePicker
+          ref="kbScopePickerRef"
+          resource-type="knowledge_base"
+          :resource-id="activeKbId || ''"
+          :active="visible && currentSection === 'accessScope'"
+          v-model:draft-mode="draftKbScopeMode"
+          v-model:draft-targets="draftKbScopeTargets"
+        />
+      </div>
+
       <!-- 共享设置（仅编辑模式） -->
       <div v-if="editorMode === 'edit' && activeKbId && currentSection === 'share'" class="section">
         <KBShareSettings :kb-id="activeKbId" :can-share="canShareKB" />
@@ -622,6 +634,12 @@ import { KB_EDITOR_FOCUS_SECTION_EVENT, markContextualGuideDone } from '@/config
 import { MessagePlugin, DialogPlugin } from 'tdesign-vue-next'
 import { useModalShell } from '@/composables/useModalShell'
 import SettingsModalShell from '@/components/SettingsModalShell.vue'
+import WeComScopePicker from '@/components/WeComScopePicker.vue'
+import {
+  updateKBAccessScope,
+  type ResourceScopeMode,
+  type ResourceScopeTargetView,
+} from '@/api/wecom'
 import {
   createKnowledgeBase,
   getKnowledgeBaseById,
@@ -851,6 +869,9 @@ const navItems = computed(() => {
       items.push({ key: 'datasource', icon: 'cloud-download', label: t('knowledgeEditor.sidebar.datasource'), badge: dsCount.value || undefined })
     }
   }
+  if (!authStore.isLiteMode) {
+    items.push({ key: 'accessScope', icon: 'user-safety', label: t('wecom.scope.navLabelKb') })
+  }
   if (editorMode.value === 'edit' && activeKbId.value && !authStore.isLiteMode) {
     items.push({ key: 'share', icon: 'share', label: t('knowledgeEditor.sidebar.share') })
   }
@@ -884,7 +905,7 @@ const navGroups = computed(() => {
     {
       key: 'integration',
       label: t('knowledgeEditor.navGroups.integration'),
-      items: pickItems(['share']),
+      items: pickItems(['accessScope', 'share']),
     },
     {
       key: 'management',
@@ -897,6 +918,9 @@ const navGroups = computed(() => {
 // 模型配置引用
 const modelConfigRef = ref<InstanceType<typeof KBModelConfig>>()
 const advancedSettingsRef = ref<InstanceType<typeof KBAdvancedSettings>>()
+const kbScopePickerRef = ref<InstanceType<typeof WeComScopePicker> | null>(null)
+const draftKbScopeMode = ref<ResourceScopeMode>('all')
+const draftKbScopeTargets = ref<ResourceScopeTargetView[]>([])
 
 // 表单数据
 const formData = ref<any>(null)
@@ -1765,6 +1789,15 @@ const doSubmit = async () => {
         throw new Error(result.message || t('knowledgeEditor.messages.createFailed'))
       }
       const createdKbId = result.data.id as string
+      if (draftKbScopeMode.value === 'restricted') {
+        await updateKBAccessScope(createdKbId, {
+          scope_mode: 'restricted',
+          targets: draftKbScopeTargets.value.map((item) => ({
+            target_type: item.target_type,
+            target_id: item.target_id,
+          })),
+        })
+      }
       savedKbId.value = createdKbId
       currentSection.value = 'basic'
       await loadKBData(createdKbId)
@@ -1862,6 +1895,9 @@ const doSubmit = async () => {
       }
 
       await updateKBConfig(kbId, config)
+      if (kbScopePickerRef.value?.isDirty) {
+        await kbScopePickerRef.value.saveScope(true)
+      }
       MessagePlugin.success(t('knowledgeEditor.messages.updateSuccess'))
 
       // Check if indexing strategy changed and offer rebuild

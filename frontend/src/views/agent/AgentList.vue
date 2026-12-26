@@ -267,6 +267,12 @@
                         <t-icon name="chat-bubble" size="14px" />
                       </div>
                     </t-tooltip>
+                    <t-tooltip v-if="agent.isMine && (agent as any).scope_mode === 'restricted'"
+                      :content="$t('wecom.scope.badgeRestricted')" placement="top">
+                      <div class="feature-badge scope-restricted">
+                        <t-icon name="user-safety" size="14px" />
+                      </div>
+                    </t-tooltip>
                   </div>
                 </div>
                 <!-- 右下角：内置 / 来源徽章 / 空间图标+名称 -->
@@ -430,6 +436,12 @@
                       placement="top">
                       <div class="feature-badge multi-turn">
                         <t-icon name="chat-bubble" size="14px" />
+                      </div>
+                    </t-tooltip>
+                    <t-tooltip v-if="(agent as any).scope_mode === 'restricted'"
+                      :content="$t('wecom.scope.badgeRestricted')" placement="top">
+                      <div class="feature-badge scope-restricted">
+                        <t-icon name="user-safety" size="14px" />
                       </div>
                     </t-tooltip>
                   </div>

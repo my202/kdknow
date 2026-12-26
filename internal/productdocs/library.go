@@ -210,6 +210,11 @@ func normalizeRef(ref string) (string, string) {
 	ref, anchor, _ := strings.Cut(ref, "#")
 	ref = strings.TrimPrefix(ref, PublicBaseURL)
 	ref = strings.TrimPrefix(ref, "http://"+strings.TrimPrefix(PublicBaseURL, "https://"))
+	if strings.HasPrefix(ref, "http://") || strings.HasPrefix(ref, "https://") {
+		if idx := strings.Index(ref, "/docs/"); idx >= 0 {
+			ref = ref[idx+len("/docs/"):]
+		}
+	}
 	ref = strings.TrimPrefix(ref, "/")
 	ref = strings.TrimPrefix(ref, "docs/")
 	ref = strings.TrimSuffix(strings.TrimSuffix(ref, "/"), ".md")

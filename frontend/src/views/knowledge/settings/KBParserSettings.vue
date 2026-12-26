@@ -125,6 +125,7 @@ const loading = ref(true)
 const allFileTypes = computed(() => {
   const s = new Set<string>()
   for (const engine of parserEngines.value) {
+    if (engine.Name === 'weknoracloud') continue
     for (const ft of engine.FileTypes || []) {
       s.add(ft)
     }
@@ -188,6 +189,7 @@ const fileTypeGroups = computed(() => {
 function getEngineOptions(extensions: string[]): EngineOption[] {
   const raw: { name: string; desc: string; fileTypes: string[]; available: boolean; reason: string }[] = []
   for (const engine of parserEngines.value) {
+    if (engine.Name === 'weknoracloud') continue
     const supports = extensions.some(ext => (engine.FileTypes || []).includes(ext))
     if (supports) {
       raw.push({
