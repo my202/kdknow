@@ -1137,6 +1137,11 @@ const checkAndOpenEditModal = async () => {
     // all-agent fetch completes. Keep the deep-link query intact so the list
     // refresh callback can resolve and open the target instead of losing it.
     if (!agent) return
+    if (!authStore.hasRole('contributor') && !canManageAgent(agent as AgentWithUI)) {
+      const { edit: _e, section: _s, highlight: _h, sourceTenantId: _st, ...rest } = route.query
+      router.replace({ path: route.path, query: rest })
+      return
+    }
 
     const requestedSection = section || 'basic'
     const requestedHighlight = (route.query.highlight as string) || ''
@@ -1244,9 +1249,20 @@ const handleCardClick = (agent: DisplayAgent | AgentWithUI) => {
   // Track recency before any branch — Recents should reflect what the
   // user *looked at*, not only what they edited.
   pins.touchRecent('agent', agent.id)
+  const isViewerOnly = !authStore.hasRole('contributor')
   if ('isMine' in agent && !agent.isMine) {
     const shared = sharedAgents.value.find(s => s.agent?.id === agent.id && s.source_tenant_id === agent.source_tenant_id)
-    if (shared) openSharedAgentDetail(shared)
+    if (shared) {
+      if (isViewerOnly) {
+        void handleUseSharedAgentInChat(shared)
+      } else {
+        openSharedAgentDetail(shared)
+      }
+    }
+    return
+  }
+  if (isViewerOnly) {
+    void handleStartChatWithAgent(agent as AgentWithUI)
     return
   }
   handleEdit(agent as AgentWithUI)
@@ -1263,12 +1279,50 @@ function openSharedAgentDetail(shared: SharedAgentInfo) {
   sharedDetailVisible.value = true
 }
 
-/** 空间视角下点击卡片：我共享的进编辑，他人共享的打开详情抽屉 */
+/** 空间视角下点击卡片：访客直接发起对话；其他成员我共享的进编辑，他人共享的打开详情抽屉 */
 function handleSpaceAgentCardClick(shared: OrganizationSharedAgentItem) {
+  if (!authStore.hasRole('contributor')) {
+    void handleUseSharedAgentInChat(shared)
+    return
+  }
   if (shared.is_mine && shared.agent) {
     handleEdit({ ...shared.agent, showMore: false, disabled_by_me: shared.disabled_by_me } as AgentWithUI)
   } else {
     openSharedAgentDetail(shared)
+  }
+}
+
+/** 访客点击本空间智能体卡片时直接发起新对话，不打开配置弹窗 */
+async function handleStartChatWithAgent(agent: AgentWithUI) {
+  if (!agent?.id) return
+  const settingsStore = useSettingsStore()
+  const menuStore = useMenuStore()
+  settingsStore.selectAgent(agent.id)
+  try {
+    const res = await createSessions({})
+    if (res?.data?.id) {
+      const sessionId = res.data.id
+      const now = new Date().toISOString()
+      menuStore.updataMenuChildren({
+        title: t('createChat.newSessionTitle'),
+        path: `chat/${sessionId}`,
+        id: sessionId,
+        isMore: false,
+        isNoTitle: true,
+        created_at: now,
+        updated_at: now
+      })
+      menuStore.changeIsFirstSession(false)
+      router.push({
+        path: `/platform/chat/${sessionId}`,
+        query: { agent_id: agent.id }
+      })
+    } else {
+      MessagePlugin.error(t('createChat.messages.createFailed'))
+    }
+  } catch (e) {
+    console.error('Create session for agent failed', e)
+    MessagePlugin.error(t('createChat.messages.createError'))
   }
 }
 
@@ -1313,6 +1367,9 @@ async function handleUseSharedAgentInChat(shared: SharedAgentInfo) {
 }
 
 const handleEdit = (agent: AgentWithUI) => {
+  if (!authStore.hasRole('contributor') && !canManageAgent(agent)) {
+    return
+  }
   openMoreAgentId.value = null
   editingAgent.value = agent
   editorMode.value = 'edit'

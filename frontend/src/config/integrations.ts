@@ -12,7 +12,13 @@ export const INTEGRATION_TABS: IntegrationTab[] = ['im', 'embed', 'api', 'mcpser
 export type IntegrationTabRole = 'viewer' | 'contributor' | 'admin' | 'owner'
 
 export const INTEGRATION_TAB_MIN_ROLE: Partial<Record<IntegrationTab, IntegrationTabRole>> = {
+  im: 'contributor',
+  embed: 'contributor',
   api: 'owner',
+  mcpserver: 'contributor',
+  cli: 'contributor',
+  chrome: 'contributor',
+  claw: 'contributor',
 }
 
 export const INTEGRATION_TAB_CAPABILITY: Partial<Record<IntegrationTab, DeploymentCapabilityKey>> = {

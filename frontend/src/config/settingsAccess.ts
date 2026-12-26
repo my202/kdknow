@@ -11,7 +11,7 @@ export const SETTINGS_SECTION_MIN_ROLE: Record<string, SettingsRoleKey> = {
   general: 'viewer',
   ollama: 'admin',
   weknoracloud: 'admin',
-  models: 'viewer',
+  models: 'contributor',
   'model-governance': 'admin',
   websearch: 'admin',
   chathistory: 'admin',
@@ -23,20 +23,21 @@ export const SETTINGS_SECTION_MIN_ROLE: Record<string, SettingsRoleKey> = {
   // that config boots. Same Admin+ bar as the sandbox editor itself.
   skills: 'admin',
   mcp: 'admin',
-  system: 'viewer',
+  system: 'contributor',
   userprofile: 'viewer',
-  browserconnection: 'viewer',
-  tenant: 'viewer',
-  members: 'viewer',
+  browserconnection: 'contributor',
+  tenant: 'contributor',
+  members: 'contributor',
   mymemory: 'viewer',
   memory: 'admin',
   // Members read which model each feature falls back to; editing is Admin+ inside.
-  defaults: 'viewer',
+  defaults: 'contributor',
   // Everyone sets their own preferences; the workspace part is Admin+ inside.
-  assistant: 'viewer',
+  assistant: 'contributor',
   // Every member fills in their own environment variables; the workspace-wide
   // values stay on the Admin+ skills page.
-  envvars: 'viewer',
+  envvars: 'contributor',
+  credentialvault: 'contributor',
 }
 
 /**
