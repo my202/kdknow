@@ -11,8 +11,9 @@
 ## 一、首次仓库双远端初始化
 
 ```bash
-# 1. 将官方 WeKnora 仓库重命名为 upstream
+# 1. 将官方 WeKnora 仓库重命名为 upstream，并解除 main 对官方仓库的默认跟踪（防止误 push/pull）
 git remote rename origin upstream
+git branch --unset-upstream main
 
 # 2. 添加您自己的私有 Git 仓库作为 origin
 git remote add origin <您的私有仓库地址>
@@ -62,3 +63,11 @@ go build ./cmd/server
 ```
 
 全部通过后提交合并分支并合入 `main` 即可。
+
+---
+
+## 三、容器化部署升级特别注意事项（重要）
+
+1. **切勿直接 `docker compose pull` 覆盖 `app` / `frontend`**：上游发行说明中的 `docker compose pull` 会从官方仓库拉取原版 `wechatopenai/weknora-app` 与 `wechatopenai/weknora-ui` 镜像，导致 KDKnow 品牌与企业微信功能被覆盖。升级部署时，`app` 和 `frontend` **必须基于合并后的本仓源码重新构建镜像**（如 `docker compose build app frontend` 或推送至您的私有镜像仓库），仅 `docreader`、`postgres`、`redis` 等基础组件可直接拉取官方镜像。
+2. **固定保留 `SYSTEM_AES_KEY`**：`v0.9.3+` 强制校验已配置的 `SYSTEM_AES_KEY` 必须可解码为 32 字节密钥；同时企业微信后台保存的加密 `CorpSecret` / `ContactsSecret` 依赖该密钥解密，升级前后请保持不变。
+

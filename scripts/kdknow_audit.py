@@ -378,6 +378,23 @@ def check_go_interfaces_and_files() -> None:
         if p.endswith(".go") and os.path.exists(os.path.join(ROOT, p)):
             kdknow_core_go.add(p)
 
+    # Also include all Go files modified relative to upstream/main when committed
+    mb = subprocess.run(
+        ["git", "-C", ROOT, "merge-base", "HEAD", "upstream/main"],
+        capture_output=True,
+        text=True,
+    )
+    if mb.returncode == 0 and mb.stdout.strip():
+        diff_go = subprocess.run(
+            ["git", "-C", ROOT, "diff", "--name-only", mb.stdout.strip(), "HEAD", "--", "*.go"],
+            capture_output=True,
+            text=True,
+        )
+        for p in diff_go.stdout.splitlines():
+            p = p.strip()
+            if p.endswith(".go") and os.path.exists(os.path.join(ROOT, p)):
+                kdknow_core_go.add(p)
+
     for rel in sorted(kdknow_core_go):
         full = os.path.join(ROOT, rel)
         if not os.path.exists(full):
