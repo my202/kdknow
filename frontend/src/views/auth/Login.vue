@@ -1064,6 +1064,8 @@ onMounted(async () => {
 <style lang="less" scoped>
 .login-layout {
   display: flex;
+  justify-content: center;
+  align-items: center;
   width: 100%;
   min-height: 100%;
   overflow: hidden;
@@ -1294,10 +1296,12 @@ onMounted(async () => {
 
 /* Left Showcase Section */
 .showcase-section {
-  flex: 0 0 52%;
+  flex: 1 1 52%;
+  max-width: 720px;
   display: flex;
-  align-items: flex-end;
-  padding: 100px 30px 100px 50px;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 100px 40px 100px 50px;
   box-sizing: border-box;
   position: relative;
 }
@@ -1309,7 +1313,6 @@ onMounted(async () => {
   z-index: 2;
   display: flex;
   flex-direction: column;
-  margin-bottom: 60px;
 }
 
 .showcase-subtitle {
@@ -1406,11 +1409,12 @@ onMounted(async () => {
 
 /* Right Form Section */
 .form-section {
-  flex: 0 0 48%;
+  flex: 1 1 48%;
+  max-width: 600px;
   display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  padding: 112px 50px 100px 30px;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 100px 50px 100px 40px;
   box-sizing: border-box;
   position: relative;
 }
@@ -1418,7 +1422,6 @@ onMounted(async () => {
 .form-panel {
   width: 100%;
   max-width: 480px;
-  margin-bottom: 60px;
   position: relative;
   z-index: 2;
 }
@@ -1906,6 +1909,8 @@ onMounted(async () => {
 @media (max-width: 768px) {
   .login-layout {
     flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
     padding-top: 64px;
     box-sizing: border-box;
   }
@@ -1920,6 +1925,8 @@ onMounted(async () => {
 
   .showcase-section {
     flex: 0 0 auto;
+    max-width: 100%;
+    justify-content: center;
     min-height: 50vh;
     padding: 40px 24px;
   }
@@ -1953,6 +1960,8 @@ onMounted(async () => {
   .form-section {
     order: -1;
     flex: 0 0 auto;
+    max-width: 100%;
+    justify-content: center;
     padding: 24px;
   }
 
