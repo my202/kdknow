@@ -269,11 +269,8 @@ function getDefaultEngine(extensions: string[]): string {
 }
 
 function getEngineForGroup(extensions: string[]): string {
-  for (const rule of localEngineRules.value) {
-    if (rule.file_types.some(ft => extensions.includes(ft))) {
-      return rule.engine
-    }
-  }
+  const rule = getRuleForGroup(extensions)
+  if (rule) return rule.engine
   return getDefaultEngine(extensions)
 }
 
@@ -308,9 +305,11 @@ function handleEngineChange(extensions: string[], engine: string) {
 }
 
 function getRuleForGroup(extensions: string[]): ParserEngineRule | undefined {
-  return localEngineRules.value.find(
-    rule => rule.file_types.some(fileType => extensions.includes(fileType))
-  )
+  for (const ext of extensions) {
+    const matched = localEngineRules.value.find(rule => rule.file_types.includes(ext))
+    if (matched) return matched
+  }
+  return undefined
 }
 
 function getXLSXFirstRowAsHeader(extensions: string[]): boolean {
