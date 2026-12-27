@@ -125,6 +125,9 @@ const isTraceMenuVisible = (item: KnowledgeCard): boolean => {
 const inFlightCardStatusText = (item: KnowledgeCard): string => {
   const stall = shownStall(item.stall_state, item.stalled_minutes);
   if (stall) return t(stall === 'queued' ? 'knowledgeBase.statusQueued' : 'knowledgeBase.statusStalled');
+  if (item.parse_status === 'pending') {
+    return t('knowledgeBase.statusQueued');
+  }
   if (item.parse_status === 'finalizing') {
     if (item.summary_status === 'pending' || item.summary_status === 'processing') {
       return t('knowledgeBase.generatingSummary');
@@ -524,8 +527,8 @@ const handleAction = (action: 'download' | 'edit' | 'view-trace' | 'reparse' | '
         <div class="card-preview" @mouseenter="onCardMouseEnter($event, item)" @mouseleave="onCardMouseLeave">
         <!-- Parse status display -->
         <div v-if="isParseInFlight(item.parse_status)" class="card-analyze card-analyze-trace"
-          :class="shownStall(item.stall_state, item.stalled_minutes)">
-          <t-icon :name="shownStall(item.stall_state, item.stalled_minutes) ? 'time' : 'loading'"
+          :class="shownStall(item.stall_state, item.stalled_minutes) || (item.parse_status === 'pending' ? 'queued' : '')">
+          <t-icon :name="shownStall(item.stall_state, item.stalled_minutes) || item.parse_status === 'pending' ? 'time' : 'loading'"
             class="card-analyze-loading"></t-icon>
           <span
             class="card-analyze-txt card-analyze-trace-link"

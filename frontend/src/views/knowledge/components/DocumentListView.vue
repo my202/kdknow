@@ -152,7 +152,10 @@ const computeStatus = (item: KnowledgeItem): StatusInfo => {
       hint: t('knowledgeBase.stalledHint', { minutes: item.stalled_minutes }),
     };
   }
-  if (item.parse_status === 'pending' || item.parse_status === 'processing') {
+  if (item.parse_status === 'pending') {
+    return { label: t('knowledgeBase.statusQueued'), theme: 'default', icon: 'time' };
+  }
+  if (item.parse_status === 'processing') {
     return { label: t('knowledgeBase.statusProcessing'), theme: 'primary', icon: 'loading', spin: true };
   }
   // finalizing = primary parse done, enrichment subtasks still running.
