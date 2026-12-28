@@ -123,16 +123,23 @@ func (r *userRepository) GetUserByTenantID(ctx context.Context, tenantID uint64)
 	return &user, nil
 }
 
-// UpdateUser updates user data while preserving account status. Status changes
-// must go through SetUserActive so stale profile/password writes cannot undo
-// an administrator's enable/disable action.
+// UpdateUser updates user data while preserving account status and never
+// demoting system-admin privileges. Status changes must go through
+// SetUserActive and admin revocations must go through RevokeSystemAdmin so
+// stale profile/preference/password writes cannot undo an administrator's
+// enable/disable or promotion action.
 func (r *userRepository) UpdateUser(ctx context.Context, user *types.User) error {
+	omitCols := []string{"is_active"}
+	if user != nil && !user.IsSystemAdmin {
+		omitCols = append(omitCols, "is_system_admin")
+	}
 	if user != nil && user.TenantID == 0 {
 		return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			// Keep status and the nullable tenant column out of the struct
-			// write, then explicitly store NULL for the tenant.
-			// Writing uint64(0) would violate the PostgreSQL tenant FK.
-			if err := tx.Omit("tenant_id", "is_active").Save(user).Error; err != nil {
+			// Keep status, non-demotable admin flag, and the nullable tenant
+			// column out of the struct write, then explicitly store NULL for
+			// the tenant. Writing uint64(0) would violate the PostgreSQL tenant FK.
+			zeroOmit := append([]string{"tenant_id"}, omitCols...)
+			if err := tx.Omit(zeroOmit...).Save(user).Error; err != nil {
 				return err
 			}
 			return tx.Model(&types.User{}).
@@ -140,7 +147,7 @@ func (r *userRepository) UpdateUser(ctx context.Context, user *types.User) error
 				UpdateColumn("tenant_id", nil).Error
 		})
 	}
-	return r.db.WithContext(ctx).Omit("is_active").Save(user).Error
+	return r.db.WithContext(ctx).Omit(omitCols...).Save(user).Error
 }
 
 // DeleteUser deletes a user

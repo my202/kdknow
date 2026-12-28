@@ -401,8 +401,11 @@ const navItems = computed(() => {
   ]
   // currentTenantRole 为空表示「membership 还没加载」—— 比起渲染整套
   // viewer 入口然后角色一返回又消失，先卡住不渲染更稳，跟原先 members
-  // 入口的策略一致。
+  // 入口的策略一致。但系统管理入口与空间角色无关，SystemAdmin 仍应可见。
   if (!authStore.currentTenantRole && !authStore.canAccessAllTenants) {
+    if (authStore.isSystemAdmin) {
+      return all.filter((it) => SYSTEM_ADMIN_SECTIONS.has(it.key) && isSectionSupported(it.key))
+    }
     return [] as NavItem[]
   }
   return all.filter((it) => canSeeSection(it.key) && isSectionSupported(it.key))

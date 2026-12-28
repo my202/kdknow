@@ -233,3 +233,47 @@ func TestConcurrentAdminChangesKeepOneActiveAdmin(t *testing.T) {
 		})
 	}
 }
+
+func TestUpdateUserPreservesSystemAdmin(t *testing.T) {
+	for _, scope := range []struct {
+		name     string
+		tenantID uint64
+	}{
+		{name: "with_tenant", tenantID: 42},
+		{name: "tenantless", tenantID: 0},
+	} {
+		t.Run(scope.name, func(t *testing.T) {
+			userStatusBackends(t, func(t *testing.T, db *gorm.DB) {
+				ctx := context.Background()
+				repo := NewUserRepository(db)
+				seedStatusUser(t, db, "user", false, true)
+				if scope.tenantID != 0 {
+					require.NoError(t, db.Model(&types.User{}).Where("id = ?", "user").
+						UpdateColumn("tenant_id", scope.tenantID).Error)
+				}
+
+				// Simulate a stale read (e.g., UpdateUserPreferences on workspace switch)
+				// racing with a promotion to SystemAdmin.
+				stale, err := repo.GetUserByID(ctx, "user")
+				require.NoError(t, err)
+				require.False(t, stale.IsSystemAdmin)
+
+				promoted, err := repo.GetUserByID(ctx, "user")
+				require.NoError(t, err)
+				promoted.IsSystemAdmin = true
+				require.NoError(t, repo.UpdateUser(ctx, promoted))
+
+				targetTenant := uint64(99)
+				stale.Preferences.LastActiveTenantID = &targetTenant
+				require.NoError(t, repo.UpdateUser(ctx, stale))
+
+				stored, err := repo.GetUserByID(ctx, "user")
+				require.NoError(t, err)
+				require.True(t, stored.IsSystemAdmin,
+					"ordinary UpdateUser must never demote is_system_admin")
+				require.NotNil(t, stored.Preferences.LastActiveTenantID)
+				require.Equal(t, targetTenant, *stored.Preferences.LastActiveTenantID)
+			})
+		})
+	}
+}
