@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       with_anydoc:
-        description: "Include Rust in-process anydoc parser (slower build, default false since docreader container handles parsing)"
+        description: "Include Rust in-process anydoc parser (default true, matching official image)"
         type: boolean
-        default: false
+        default: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -76,7 +76,7 @@ jobs:
 
   build-app:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Checkout code
         uses: actions/checkout@v6
@@ -117,7 +117,7 @@ jobs:
           file: docker/Dockerfile.app
           context: .
           build-args: |
-            WITH_ANYDOC=${{ inputs.with_anydoc && '1' || '0' }}
+            WITH_ANYDOC=${{ inputs.with_anydoc == false && '0' || '1' }}
             VERSION_ARG=${{ steps.version.outputs.version }}
             COMMIT_ID_ARG=${{ steps.version.outputs.commit_id }}
             BUILD_TIME_ARG=${{ steps.version.outputs.build_time }}
