@@ -117,7 +117,7 @@ jobs:
           file: docker/Dockerfile.app
           context: .
           build-args: |
-            WITH_ANYDOC=${{ inputs.with_anydoc == false && '0' || '1' }}
+            WITH_ANYDOC=${{ (github.event_name != 'workflow_dispatch' || inputs.with_anydoc) && '1' || '0' }}
             VERSION_ARG=${{ steps.version.outputs.version }}
             COMMIT_ID_ARG=${{ steps.version.outputs.commit_id }}
             BUILD_TIME_ARG=${{ steps.version.outputs.build_time }}
